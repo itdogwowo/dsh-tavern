@@ -31,8 +31,8 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 
 | | |
 |---|---|
-| 版本 | **2.19.0**（**世界書補完**：`scanDepth`／`probability`／遞迴掃描；2.18.0 是**回覆格式可以控制了**：標記／引號／括號編輯器＋房間層只蓋模式；2.17.0 是**記憶管理器 v1**：房間層 `memory/*.md`、來源、位置與預算、🧠 記憶分頁；2.16.0 是**每句一檔投影 `rooms/<room>/turns/`**——`chat.jsonl` 仍是唯一真相、可重建；2.15.0 是 **preset 改成註冊進 DSH 的 `agentPresets` 名冊**——DSH 0.2 不再讀 `~/.dsh/.agent-presets/`，只寫那個資料夾的版本會讓酒館對話**開不起來**；2.14.0 是酒館資料夾＝它在 DSH 的工作區，房間的 session 不再落到「未分組」；2.13.0 是店面元素：每間店的 `shop.json` 招牌／店面樣式＋**破框**＋邊框形狀／屋簷／植物／窗／門；街的彩旗；店面吃該酒館 theme 色盤、街道骨架與路面維持 DSH；街頁可捲動。2.8.0 把街搬進插件頁／主面板、房間改 `rooms/<roomId>/` 並自動遷移）。工作樓的資料層／執行器／畫布在 2.7.0。**push 一律要先問使用者** |
-| 測試 | `npm test` **十二套全綠**（`verify` / `test-pngcard` / `test-worldbook` / `test-agent` / `test-preset` / `test-samplers` / `test-render` / **`test-workflow`** / `smoke` / `test-workspace` / `test-registry` / `test-client`）|
+| 版本 | **2.19.1**（整合 `origin/main` 的 **2.14.1**：模型選單可以捲了；preset 沿用 2.15.0 的 `agentPresets` 名冊註冊。2.19.0 是**世界書補完**：`scanDepth`／`probability`／遞迴掃描；2.18.0 是**回覆格式可以控制了**：標記／引號／括號編輯器＋房間層只蓋模式；2.17.0 是**記憶管理器 v1**：房間層 `memory/*.md`、來源、位置與預算、🧠 記憶分頁；2.16.0 是**每句一檔投影 `rooms/<room>/turns/`**；2.15.0 是 **preset 改成註冊進 DSH 的 `agentPresets` 名冊**。2.14.0 是酒館資料夾＝DSH 工作區。**push 一律要先問使用者** |
+| 測試 | `npm test` **十三套全綠**（`verify` / `test-pngcard` / `test-worldbook` / `test-agent` / `test-preset` / `test-samplers` / `test-render` / **`test-memory`** / **`test-workflow`** / `smoke` / `test-workspace` / `test-registry` / `test-client`）|
 | 架構 | **三個面全部實作完成**：宿主半、瀏覽器半、**Agent 面** |
 | 規範 | 12 條（R1–R13），**每一條都有測試釘住** |
 | 真聊天 | ✅ 打通了；逐字串流、寫回 `.jsonl`、思考列、換角色換卡都實測過 |
@@ -47,6 +47,7 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 | 回覆格式 | ✅ 指定那一半（2.6.57）＋**編輯器與房間層只蓋模式（2.18.0）**。見 §2.6.57、§2.18.0 |
 | **記憶** | ✅ **2.17.0**：房間層 `rooms/<room>/memory/*.md`、`source` 對得上 `turns/` 的 `seq`、位置三種（預設 `in-chat`）、共用預算、🧠 記憶分頁；零模型 |
 | **DSH 工作區** | ✅ **2.14.0**：`tavern.add`／`session.bind`／`tavern.workspace`（新 op，開房間時補登記）三個時機把**酒館資料夾**登記成工作區（`workspaceController.create`，冪等；舊版 DSH 沒這個服務就跳過）。⚠️ 移除酒館**不刪**工作區，只封存 session |
+| **preset** | ⚠️ **2.14.1 改路線**：新版 DSH 的 preset 只認**執行中的 `agentPresets` registry**（`~/.dsh/.agent-presets/` 那份檔案不再被掃，症狀是 `Unknown agent preset: dsh-tavern`）。`preset.ensure` 先 `register()`（冪等、只註冊自己那一個 id）再照舊寫檔案（舊版 DSH 還需要它）。`verify.mjs` 仍禁止動 `select`／`defaultId` |
 | 每房設定 | ✅ **2.6.49 才真的生效**（`session.bind` 以前沒轉送 `room`），見 §2.6.49——這一條含工具權限／這一場的指示／生成參數 |
 | composer | ✅ 附件鈕、**工具權限 chip**、檔案路徑、模型 chip、計量環、送出（2.6.50）|
 | 世界書 | ✅ 位置三個（2.6.59）、房間那一層（2.6.62）、逐書覆寫（2.6.64）、**房間調條目優先序（2.6.71）**、**「✎ 修改」跳到藏書頁（2.6.72）**、**跨輪掃描 `scanDepth`／`probability`／遞迴（2.19.0）** |
@@ -56,6 +57,19 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 > DSH 骨架、房間內換色 preset、每間店的 `shop.json` 招牌／店面樣式、破框與彩旗、邊框形狀與其他店面元素。設計與理由見
 > `docs/street-storage-plan.md`。還沒做：舊側邊欄對話列的「分支」還沒搬到房間頁。
 > 店面卡（P5）、DSH 配色＋牌坊＋房間換色（P6）與 session 狀態列（P4）都已完成。
+
+### 2.19.1 這一輪（整合 `origin/main` 的 2.14.1）
+
+遠端 2.14.1 是**同一件事的平行修法**（preset 走 registry）＋一個本地沒有的修正：
+
+- **模型／工具權限選單不能捲**：面板改成直的 flex、清單給高度來源
+  `flex:1 1 auto;min-height:0`。那一段**手動套用到 `lib/client.js`**（本地改過
+  同一個檔案，Git 只合得了版本那一行）。
+- preset 實作**沿用本地 2.15.0**（`file://` 子外掛、`preset.status` 回報名冊狀態）；
+  另外補上 2.14.1 的 `resolve()` 檢查——`register()` 對 mount 失敗不丟錯，
+  不看 `broken` 會變成「`preset.ensure` 回成功、開房才爆」。
+- 2.14.1 的 `presetDefinition`／`ensureRuntimePreset` 沒有保留（兩份實作會走散），
+  歷史說明留在 `CHANGELOG.md`。
 
 ### 2.19.0 這一輪（世界書：`scanDepth`／`probability`／遞迴）
 

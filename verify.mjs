@@ -201,8 +201,8 @@ if (existsSync(agentPath)) {
   const forbidden = [
     [/['"]agent-presets['"]/, "DSH settings 命名空間 'agent-presets'（新對話的預設）"],
     [
-      /\b(?:agentPresets|presets)\s*\.\s*(?:select|defaultId)\b/,
-      'DSH preset 名冊上會改到別人的入口（select／defaultId）',
+      /\b(?:agentPresets|presets)\s*\.\s*(?:select|defaultId|config)\b/,
+      'DSH preset 名冊上會改到別人的入口（select／defaultId／config）',
     ],
     [/remote\.settings/, 'DSH 的 remote.settings'],
     [/['"]settings\.ya?ml['"]/, 'DSH 的設定檔 settings.yaml'],

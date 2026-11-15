@@ -146,6 +146,20 @@ const PRESET_ID_RULE = /^[a-z0-9][a-z0-9-]*$/
   assert.equal(raced.ok, true, 'Duplicate 要當成「已經在了」')
   assert.equal(raced.action, 'unchanged')
 
+  // ⚠️ 註冊完要**再問名冊一次**：`register()` 對 mount 失敗不丟錯，只看它會
+  //    「回成功、開房才爆」。2.14.1 當時補的就是這個 resolve()。
+  const broken = await registerAgentPreset({
+    agentPresets: {
+      list: async () => [],
+      register: async () => () => {},
+      resolve: async () => ({ id: PRESET_ID, broken: 'mount failed: agent.js 壞了' }),
+    },
+    entry,
+  })
+  assert.equal(broken.ok, false, 'mount 壞掉要回失敗')
+  assert.equal(broken.action, 'broken')
+  assert.match(broken.reason, /mount failed/, '真正的原因要帶出來')
+
   // 定義本身也要獨立可驗（不經過服務）。
   const plain = renderPresetDefinition('/x/lib/agent.js', {})
   assert.equal(plain.plugins[0].name.startsWith('file://'), true, '沒有 config 時也要是 file://')
