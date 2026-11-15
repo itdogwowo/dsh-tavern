@@ -182,19 +182,28 @@ if (existsSync(agentPath)) {
  * 會改到別人預設的寫法，檢查就變紅。**（`.agent-presets/` 那個**路徑**不算，
  * 那是我們自己那份 preset 的資料夾，見 `lib/preset.js` 的 `presetDir()`。）
  *
- * 不准出現的四種東西：
+ * 不准出現的三種東西：
  *   1. DSH settings 的命名空間名 `'agent-presets'`（引號包起來的字串）
- *   2. DSH 的 preset 名冊服務 `agentPresets`（尤其它的 `.select()`——
- *      那個 API 會把一個 session 的 preset 換掉）
- *   3. DSH 的 `remote.settings`（換 preset 預設值的另一條路）
- *   4. DSH 的設定檔名 `settings.yaml`（直接改檔案是第三條路）
+ *   2. DSH 的 preset 名冊服務上會**改到別人**的兩個入口：
+ *      `.select()`（把一個 session 的 preset 換掉）與 `.defaultId`（新對話的預設）
+ *   3. DSH 的 `remote.settings` 與設定檔名 `settings.yaml`（換預設值的另外兩條路）
+ *
+ * ⚠️ **2026-11-13 例外：`agentPresets.register()` 與 `.list()` 是准的。**
+ * DSH 0.2 把 preset 從 `~/.dsh/.agent-presets/<id>/` 那個資料夾改成「名冊上的一列」，
+ * 舊資料夾**沒有任何程式在讀**。也就是說，不註冊進名冊的話，酒館的 session
+ * **開不起來**（`agentPreset: 'dsh-tavern'` 查不到 ⇒ 回覆格式、世界書、卡片提示詞
+ * 全部掛在那份 agent 面上）。這兩支只會加／讀**我們自己那一筆**（id 固定是
+ * `PRESET_ID`），不會碰到別人的 preset——所以它們不在禁列表裡。
  */
 {
   const libDir = join(root, 'lib')
   const files = existsSync(libDir) ? readdirSync(libDir).filter((name) => name.endsWith('.js')) : []
   const forbidden = [
-    [/['"]agent-presets['"]/, "DSH settings 命名空間 'agent-presets'"],
-    [/\bagentPresets\b/, 'DSH 的 preset 名冊服務 agentPresets'],
+    [/['"]agent-presets['"]/, "DSH settings 命名空間 'agent-presets'（新對話的預設）"],
+    [
+      /\b(?:agentPresets|presets)\s*\.\s*(?:select|defaultId)\b/,
+      'DSH preset 名冊上會改到別人的入口（select／defaultId）',
+    ],
     [/remote\.settings/, 'DSH 的 remote.settings'],
     [/['"]settings\.ya?ml['"]/, 'DSH 的設定檔 settings.yaml'],
   ]

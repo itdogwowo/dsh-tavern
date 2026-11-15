@@ -1,7 +1,8 @@
 /**
  * dsh-tavern 宿主半的煙霧測試：不需要 DSH，直接把插件掛在假 ctx 上跑一遍。
  *
- * v2 的宿主半只依賴 `webServer` 一個服務，所以這裡驗的就是那兩條路由：
+ * v2 的宿主半只**注入** `webServer` 一個服務（其餘核心服務都是 lazy `ctx.get()`），
+ * 所以這裡驗的就是那兩條路由：
  *   1. 掛載時註冊了 RPC 與檔案路由（而且 inject 只有 webServer）
  *   2. **新增酒館會在選定的資料夾裡建立結構**（characters/worldbooks/rooms/art
  *      + tavern.json + README.txt）——這是這個版本唯一會寫入的邏輯
@@ -15,6 +16,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { readTextChunks } from './lib/pngcard.js'
 
 // 註冊表放在 DSH home；測試一律用暫存 home，才不會碰到使用者真的酒館街。
@@ -37,6 +39,15 @@ const archivedSessions = []
 const workspaceCreates = []
 /** 假的「現在活著的 session」（`sessions.list()` 會回這個）。 */
 const liveSessionStubs = []
+/**
+ * 假的 `agentPresets` 名冊（DSH 0.2 起 preset 只認這一份）。
+ *
+ * ⚠️ `agentPresetsOn` 預設**關**：這樣 11c 前半仍然驗得到「沒有這個服務」時
+ * 退回舊目錄那一條（舊版 DSH）。後半打開它，驗執行期註冊那一條。
+ */
+const agentPresetRows = []
+const agentPresetRegistrations = []
+let agentPresetsOn = false
 function makeCtx() {
   return {
     logger: { info() {}, warn() {} },
@@ -52,6 +63,29 @@ function makeCtx() {
       //    「刪掉了，但 DSH 那邊還留著一列未分組」。
       // ⚠️ 「還在記憶體裡的 session」清單（可變）：刪檔前要問它——活著的一律只封存。
       if (name === 'sessions') return { list: () => liveSessionStubs }
+      /**
+       * `agentPresets`：DSH 0.2 起 preset 的**唯一**登記處。
+       *
+       * ⚠️ 這一份壞掉或不存在，症狀是「酒館對話開不起來」——`session.create`
+       * 指名 `agentPreset: 'dsh-tavern'` 會回 unknown preset，而回覆格式／世界書／
+       * 卡片提示詞全部掛在那份 agent 面上。所以 smoke 要驗「真的註冊進名冊」。
+       */
+      if (name === 'agentPresets') {
+        if (agentPresetsOn !== true) return undefined
+        return {
+          list() {
+            return Promise.resolve(agentPresetRows.map((one) => ({ ...one })))
+          },
+          register(definition) {
+            if (agentPresetRows.some((one) => one.id === definition.id)) {
+              return Promise.reject(new Error('Duplicate agent preset: ' + definition.id))
+            }
+            agentPresetRegistrations.push(definition)
+            agentPresetRows.push({ id: definition.id })
+            return Promise.resolve(() => {})
+          },
+        }
+      }
       if (name === 'workspaceController') {
         return {
           archiveSession(request) {
@@ -896,7 +930,42 @@ function pngCard(entries) {
   assert.equal(gone.value.removed, true, '是我們裝的就可以移除')
   assert.equal(existsSync(join(ensured.value.dir, 'agent.cordis.yml')), false, '移除之後檔案不在了')
 
-  console.log('11c. 插件裝 preset OK — 產生／檢查／移除，而且不掛 persona')
+  /**
+   * DSH 0.2：有 `agentPresets` 服務時走**執行期註冊**，而且**不再寫舊目錄**。
+   *
+   * ⚠️ 這一條就是「酒館模式無法啟動」那個事故的圍籬：舊目錄寫成功但沒人讀，
+   * 真正要發生的事情是「名冊上多一筆 dsh-tavern」。
+   */
+  agentPresetsOn = true
+  const viaRegistry = await callRpc('preset.ensure', { dshHome: home })
+  assert.equal(viaRegistry.ok, true, '走名冊那一條也要成功：' + viaRegistry.error)
+  assert.equal(viaRegistry.value.via, 'registry', '有服務時要走 registry：' + JSON.stringify(viaRegistry.value))
+  assert.equal(viaRegistry.value.action, 'created', '第一次要真的註冊')
+  assert.equal(agentPresetRegistrations.length, 1, 'register 要被叫一次')
+  const definition = agentPresetRegistrations[0]
+  assert.equal(definition.id, 'dsh-tavern', 'session 指名的 id')
+  assert.equal(definition.plugins.length, 1, '只掛我們的 agent 面')
+  assert.equal(definition.plugins[0].id, 'tavern-agent')
+  // ⚠️ register 掛載子外掛用的是它自己的 baseUrl ⇒ 一定要 file:// 絕對路徑。
+  assert.match(definition.plugins[0].name, /^file:\/\/.*lib[\\/]agent\.js$/, '子外掛要 file:// 絕對路徑：' + definition.plugins[0].name)
+  assert.equal(existsSync(fileURLToPath(definition.plugins[0].name)), true, 'preset 指的 agent.js 要真的存在')
+  assert.equal(
+    existsSync(join(home, '.agent-presets', 'dsh-tavern', 'agent.cordis.yml')),
+    false,
+    '有服務時不要再去寫那個沒有人讀的舊目錄',
+  )
+
+  // 第二次：名冊上已經有了 ⇒ 不重複註冊（register 對同一個 id 會丟錯）。
+  const again = await callRpc('preset.ensure', { dshHome: home })
+  assert.equal(again.value.action, 'unchanged', '已經在名冊上就不要再註冊')
+  assert.equal(agentPresetRegistrations.length, 1, '不要重複 register')
+
+  const registryStatus = await callRpc('preset.status', {})
+  assert.equal(registryStatus.value.via, 'registry')
+  assert.equal(registryStatus.value.registered, true, '狀態要說得出它在名冊上')
+  assert.equal(registryStatus.value.broken, null)
+
+  console.log('11c. 插件裝 preset OK — 舊目錄退路／名冊註冊（file://）／冪等／狀態都驗過')
 }
 
 /* --- 11d. 刪除對話（宿主半的 op）---------------------------------------- */
@@ -1384,6 +1453,81 @@ function pngCard(entries) {
   await callRpc('tavern.remove', { id: tavernId })
   rmSync(renderShop, { recursive: true, force: true })
   console.log('11h. 回覆格式 OK — 走真的 HTTP：plain 預設、物件陣列活著、壞值回報、workspace 帶得回來')
+}
+
+/* --- 11m. 記憶：走真的 HTTP（一條一檔、房間設定、刪除）--------------------- */
+{
+  /**
+   * 記憶管理器（2.16）：`rooms/<room>/memory/*.md`。
+   *
+   * ⚠️ 這一組走真的 RPC，驗的是「客戶端按下去真的會發生什麼」——
+   * `lib/memory.js` 的純函式在 `test-memory.mjs` 已經全綠，但那只證明
+   * 「算得對」，不證明「接得到」。
+   */
+  const memoryShop = mkdtempSync(join(tmpdir(), 'tavern-memory-shop-'))
+  const added = await callRpc('tavern.add', { path: memoryShop })
+  const tavernId = added.value.added.id
+  const room = (await callRpc('room.create', { character: '老闆娘', name: '記憶' })).value.room
+
+  const empty = await callRpc('memory.list', { id: tavernId, character: '老闆娘', room })
+  assert.equal(empty.ok, true, 'memory.list 應該成功：' + empty.error)
+  assert.deepEqual(empty.value, [], '新房間沒有記憶')
+
+  const made = await callRpc('memory.write', {
+    id: tavernId,
+    character: '老闆娘',
+    room,
+    patch: {
+      title: '還欠你一頓飯',
+      kind: 'thread',
+      order: 20,
+      source: [7, 3],
+      body: '她說過下次你來不用付錢。',
+    },
+  })
+  assert.equal(made.ok, true, 'memory.write 應該成功：' + made.error)
+  assert.equal(made.value.dropped.length, 0, '合法的輸入不該被丟掉：' + JSON.stringify(made.value.dropped))
+  const memoryId = made.value.memory.id
+  assert.equal(made.value.memory.file, '還欠你一頓飯.md', '檔名由標題推導')
+  assert.equal(
+    existsSync(join(memoryShop, 'rooms', room, 'memory', '還欠你一頓飯.md')),
+    true,
+    '⚠️ 記憶要住在房間資料夾裡（整包帶走時跟著走）',
+  )
+
+  const listed = await callRpc('memory.list', { id: tavernId, character: '老闆娘', room })
+  assert.equal(listed.value.length, 1)
+  assert.equal(listed.value[0].id, memoryId)
+  assert.deepEqual(listed.value[0].source, [3, 7], '來源要排序、去重')
+  assert.ok(listed.value[0].body.includes('不用付錢'), '正文要讀得回來')
+
+  // 房間的記憶設定走 `room.write`／`room.read`（跟其他房間設定同一條路）。
+  const savedRoom = await callRpc('room.write', {
+    id: tavernId,
+    character: '老闆娘',
+    room,
+    patch: { memoryEnabled: false, memoryPosition: 'system-after', memoryBudgetChars: 500 },
+  })
+  assert.equal(savedRoom.ok, true, 'room.write 應該成功：' + savedRoom.error)
+  const roomInfo = await callRpc('room.read', { id: tavernId, character: '老闆娘', room })
+  assert.equal(roomInfo.value.memoryEnabled, false, '記憶開關要存下來')
+  assert.equal(roomInfo.value.memoryPosition, 'system-after')
+  assert.equal(roomInfo.value.memoryBudgetChars, 500)
+
+  const removed = await callRpc('memory.delete', { id: tavernId, character: '老闆娘', room, memoryId })
+  assert.equal(removed.ok, true, 'memory.delete 應該成功：' + removed.error)
+  assert.equal(removed.value.removed, true)
+  assert.equal(
+    existsSync(join(memoryShop, 'rooms', room, 'memory', '還欠你一頓飯.md')),
+    false,
+    '刪除要真的刪掉檔案',
+  )
+  const again = await callRpc('memory.delete', { id: tavernId, character: '老闆娘', room, memoryId })
+  assert.equal(again.ok, false, '刪第二次要明確報錯（不是安靜地說刪了）')
+
+  await callRpc('tavern.remove', { id: tavernId })
+  rmSync(memoryShop, { recursive: true, force: true })
+  console.log('11m. 記憶 OK — 走真的 HTTP：一條一檔、房間設定、刪除與重複刪除都對')
 }
 
 /* --- 11l. 工作樓（workflow）走真的 HTTP 一圈 ------------------------------ */

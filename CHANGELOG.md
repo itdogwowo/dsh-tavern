@@ -2,6 +2,350 @@
 
 版本號照 [Semantic Versioning](https://semver.org/lang/zh-TW/)。
 
+## 2.19.0 — 世界書補完：跨輪掃描、機率、遞迴掃描
+
+使用者（2026-11-13）：
+
+> 還有世界書這些都未十分完善
+
+照 `docs/worldbook-plan.md` §2 的順序做了前三項（三個都會動 `collectLore()`
+的輸入形狀，所以一起改最便宜）。**預設行為一個字都不變**——三個新欄位都是
+SillyTavern 的同名欄位，沒有它們的書完全照舊。
+
+### 1. `scanDepth`：跨輪掃描
+
+以前關鍵字**只掃這一輪**。所以「上一輪提過鳳梨、這一輪沒提」那條設定就消失了。
+
+- `scanDepth: 3` ⇒ 掃最近 3 則訊息（**每條條目自己算**，不是全體一個範圍）
+- 歷史從 `agent.session.deriveMessages()` 拿（DSH 投影好的那一份），只收
+  `user`／`assistant`——系統提示與工具結果不是「對話」
+- 沒有 `scanDepth` ⇒ **只掃這一輪**（與以前一字不差）
+- 上限 100；字串數字也收（ST 匯入的書常常是字串）
+
+### 2. `probability`：機率
+
+- `probability: 60` ⇒ 六成機率注入；`useProbability: false` ⇒ 一律注入
+- 沒有欄位 ⇒ 100%（行為不變）
+- 骰子順序照 ST：**先過關鍵字，再擲骰子**；`constant` 也要過
+- ⚠️ 亂數來源可注入（`options.random`）：`collectLore()` 以前是純函式，
+  測試要能固定骰子，不然測試會變成擲骰子
+
+### 3. 遞迴：`excludeRecursion`／`preventRecursion`／`delayUntilRecursion`
+
+被注入的內容**可以觸發別的條目**：
+
+- `delayUntilRecursion: true` ⇒ 只在遞迴層出現（第一次掃描跳過）
+- `excludeRecursion: true` ⇒ 不可以被別人的內容觸發（第一次仍可）
+- `preventRecursion: true` ⇒ 它會被注入，但**它的內容不再拿去掃**
+- 深度上限 0～5；**預設 0（不開）**，只有書裡真的用了上面任一旗標時才自動 2 層
+  ——既有書的行為不變，而作者寫了旗標就代表他要遞迴
+- 已選過的不會重選，兩條條目互相提到也不會無限迴圈
+
+### 刻意沒做
+
+`sticky`／`cooldown`／`delay`（不包含 `delayUntilRecursion`）：它們需要
+**每一份對話的回合狀態**（誰在第幾輪生效過），要一個側檔——那是下一個大工程。
+`depth` 也還是不做：插在中間會讓 KV 快取的前綴失效。
+
+### 測試
+
+- `test-worldbook` 10：`scanDepth` 每條自己算、沒有 depth 照舊、字串／上限。
+- `test-worldbook` 11：0／50／100、`useProbability:false`、constant 也過骰子、
+  亂數注入。
+- `test-worldbook` 12：三個旗標、深度 0/1/2、環、`preventRecursion`、
+  自動開關（沒旗標的書不變）。
+- `test-agent` 9c：`session.deriveMessages()` 真的被拿來掃；沒有歷史／歷史壞掉
+  就退回這一輪。
+
+### 要重啟
+
+agent 面改了（`scanDepth` 要讀歷史）⇒ **重啟一次**。
+
+---
+
+## 2.18.0 — 回覆格式真的可以「控制」了：標記／引號／括號編輯器 ＋ 房間層只蓋模式
+
+使用者（2026-11-13）：
+
+> 佢亦無法啟動…控制回覆的格式
+
+### 以前只能手改 JSON
+
+`render.json` 有 `mode`／`markers`／`quotes`／`parens`／`choicesClickable` 五組，
+而介面只有兩格（模式、選項可不可以點）。想改 `<台詞>` 這個標籤名、或加一組
+`《》`，只能自己去翻檔案——那正是「格式控制不起來」的另一半。
+
+### 這一版加了什麼
+
+**⚙️ 設定 → 回覆格式** 現在有三組編輯器：
+
+| 編輯器 | 規矩（本機先擋，宿主再驗一次） |
+|---|---|
+| 標記（只在 `marked` 模式用） | 一行一個標籤；不可以有空白或 `< > /`；同名**後面的贏**；最多 12 個 |
+| 引號 | 成對；左右都要填、不可以一樣；**至少留一對**；最多 8 對 |
+| 括號 | 同上；最多 6 對 |
+
+- 編輯的是**草稿**，按「儲存標記與符號」才寫（逐鍵寫會讓 `render.json`
+  一直在半完成狀態）。
+- 儲存是**整份寫入**（markers＋quotes＋parens 一起），所以三組不會互相蓋掉。
+- 本機擋下來時**一個字都不送**，並說出哪一格不對——不要等宿主回一個 `dropped`
+  才讓使用者猜。
+
+### 房間層：**只蓋模式**
+
+`room.json` 多了 `renderMode`（`''`＝聽酒館的；`plain`／`marked`／`structured`）。
+⚙️ 房間 多一格「這一間房的回覆格式」。
+
+⚠️ **只蓋模式，不蓋標記／引號／括號**：那些是「這間店怎麼讀訊息」的定義，
+分散到每一間房會讓同一句話在 A 房是台詞、B 房是旁白。
+
+兩邊都要生效：
+
+- **提示詞**：`renderDirectiveFor(cardFile, roomRenderModeOf(binding))`
+- **解析**：`parseConfigFromRender(..., modeOverride)`——選完**立刻**用新模式解析，
+  不必等清單重讀（`chat.roomRenderMode` 是解析那一邊的草稿）。
+
+### 測試
+
+- `test-render`／`test-client` 4s：房間覆寫的鏡射（合法才蓋、否則聽酒館的）；
+  `RENDER_LIMITS` 兩邊一致（12／24／8／6）。
+- `test-client` 4y：編輯器真的畫出來、改標籤要按儲存才送、整份寫入帶著
+  引號／括號、本機擋壞值（不送）、引號改一對、房間選單送 `{ renderMode }`。
+- `test-client` 4s：`sanitizeMarkers`／`sanitizePairs` 的每一條規矩。
+- `test-agent` 15：`renderDirectiveFor` 的房間覆寫（marked／structured／不認得的值）
+  與原始碼接線。
+- `test-workspace` 15f：房間 `renderMode` 預設、寫入、清單投影、壞值回報
+  **不清掉上一個合法值**、讀取不改檔。
+
+### 要重啟
+
+宿主半／agent 面都改了 ⇒ **重啟一次**。
+
+---
+
+## 2.17.0 — 記憶管理器 v1：一條記憶一個檔，永遠注入
+
+使用者（2026-11-13）：
+
+> 繼續完善餘下的酒館流程…世界書這些都未十分完善，記憶管理器這些
+
+### 這是什麼
+
+房間頁多了 **🧠 記憶**：這一間房的長期記憶，**一條一個 `.md`**：
+
+```
+rooms/<roomId>/memory/
+├── 還欠你一頓飯.md
+└── 阿玉的口頭禪.md
+```
+
+```markdown
+---
+id: "m1k3x9-a7f2"
+title: "還欠你一頓飯"
+kind: "thread"
+enabled: true
+order: 20
+position: "inherit"
+source: [3, 7]
+createdAt: "2026-11-13T13:40:00.000Z"
+updatedAt: "2026-11-13T13:40:00.000Z"
+---
+她說過下次你來不用付錢。
+```
+
+### 它跟世界書哪裡不一樣
+
+| | 世界書 | 記憶 |
+|---|---|---|
+| 住哪 | 酒館層（`worldbooks/`） | **房間層**（`rooms/<room>/memory/`） |
+| 什麼時候出現 | **關鍵字命中**才注入 | **永遠注入**（這一場已經發生的事） |
+| 預設位置 | 書 → 房 → 酒館 → `in-chat` | 條目的 `position` → 房間的 `memoryPosition` → `in-chat` |
+| 預算 | 全域字元預算 | 房間的 `memoryBudgetChars`（預設 2000），**三堆共用**、逐條放、放不下整條跳過 |
+
+### 零模型
+
+**插件不呼叫模型**：沒有「自動摘要」按鈕。研究報告的結論是「摘要需要模型，
+但那應該是使用者明確觸發的 agent 行為」。所以：
+
+- 使用者自己在 🧠 記憶 新增／編輯
+- 或外面的 agent 讀 `turns/`、寫 `memory/`（**每句一檔**的第二個用途）
+
+### 手改是合法的
+
+front matter 是**受控方言**（`key: <JSON 值>`）。不認得的鍵、註解行會原樣保留，
+**我們重存一次不會洗掉你的欄位**。沒有 `id` 的手寫檔用檔名推一個**穩定**的 id
+（同一個檔名永遠同一個 id，不會讀兩次變兩條記憶）。
+
+### UI
+
+房間頁 → 🧠 記憶：
+
+- 設定：啟用／位置（訊息前、系統提示前／後）／預算
+- 清單：標題、分類、順序、位置、來源、正文摘要、逐條注入開關
+- 編輯：標題、內容、分類（canon／summary／thread／note）、位置、順序、來源
+  （`3-7, 12` → 整數陣列，對得上 `turns/` 的 `seq`）
+- 刪除：二段確認（第一次只提醒）
+
+### ⚠️ 兩個容易安靜壞掉的接點
+
+1. **逐條開關只送 `{ id, enabled }`。** `memory.write` 是整份寫入，但宿主半會
+   **先讀舊的那一條再合併**——所以正文不會被清掉。反過來說，如果有人把那個
+   合併拿掉，症狀會是「按一下開關，正文就不見了」。
+2. **`useWorldbook: false` 不再等於「不掛 pre-step」。** 記憶也走那一條路；
+   世界書那一段自己看那個開關。舊的「關掉世界書就完全不掛 hook」在 2.17 改掉了。
+
+### 測試／文件
+
+- 新 `test-memory.mjs`：front matter 往返（冒號／引號／正文分隔線／extras 保留）、
+  正規化、渲染預算、三堆共用預算、`inherit`、房間設定、穩定 id。
+- `test-agent` 9b：系統提示與訊息兩條路都注入、關掉就沒有、`system-after` 只在系統提示、
+  預算只放得下 order 小的、沒有綁定就放行。
+- `test-workspace` 15d／15e：CRUD、改標題不改 id、手改欄位保留、壞 id 報錯、
+  手寫檔 id 穩定、房間三格與清單投影。
+- `smoke` 11m：走真的 HTTP 的 `memory.list`／`write`／`delete` 與 `room.write`。
+- `test-client` 4x：清單／設定／開關只送 id＋enabled／二段刪除／新增編輯器／
+  來源鏡射（`3-7, 12` → `[3,4,5,6,7,12]`）。
+- 設計與「為什麼不要資料庫」：`docs/turns-memory-plan.md`。
+
+### 要重啟
+
+宿主半多了三個 op、agent 面改了注入路徑 ⇒ **重啟一次**。
+
+---
+
+## 2.16.0 — 每句對話變成一個檔案（`rooms/<room>/turns/`，投影）
+
+使用者（2026-11-13）：
+
+> 如果需要的話可以直接每句對話變成一個具體的文件
+
+### 這是什麼
+
+對話頁 → 📄 檔案 → 「📝 匯出每句一檔」。按一下之後：
+
+```
+rooms/<roomId>/turns/
+├── 000001.md
+├── 000002.md
+└── …
+```
+
+```markdown
+---
+seq: 2
+who: "老闆娘"
+role: assistant
+at: "2026-09-27T13:30:36.502Z"
+---
+「坐吧。」
+她把杯子推過來。
+```
+
+### ⚠️ 它是投影，不是真相
+
+`chat.jsonl` **一個字都不會變**（I2）。`turns/` 由它生成：
+
+- 可以整包刪掉，按一下重新生成
+- 刪過訊息再按，舊投影會自動清掉
+- **只清我們自己的檔名**（`000002.md` 這種）；`turns/` 裡你自己放的筆記一律不動
+
+不讓它當真相的三個理由寫在 `docs/turns-memory-plan.md` §2.3：原子追加、
+SillyTavern 讀得懂、一行壞掉只損失一行。
+
+### front matter 只有原文就有的東西
+
+序號、誰說的、角色、時間。**沒有 `kind`**——那是解析出來的語意，
+而 `docs/reply-format.md` 的 I3 說解析只發生在渲染期。寫進檔案就等於把規則寫進資料。
+
+### 為什麼要兩個檔名以外的東西
+
+使用者要的是「給人看、給外面的 agent 讀」的形狀：可搜尋、可 diff、可單獨開啟。
+記憶管理器（下一個）就是靠讀 `turns/` 與寫 `memory/` 來運作——
+**插件自己不呼叫模型**，摘要留給外面的 agent 由使用者明確觸發。
+
+### 效能
+
+一萬則 ≈ 一萬個小檔。所以它是**按需生成**，不是每次送訊息都寫。
+要不要加索引（可丟棄、住 `~/.dsh/cache/`）先量再講——
+**不引入資料庫**，理由在 `docs/turns-memory-plan.md` §1。
+
+### 測試／文件
+
+- `test-workspace` 15c：一則一檔、front matter、`chat.jsonl` 不動、重複按冪等、
+  刪訊息之後清舊投影、**不碰使用者的檔案**、路徑跳脫擋下。
+- `test-client` 14c：檔案分頁看得到 `turns/`、說明「可以整包刪掉重建」、有按鈕。
+- `smoke` 12：跨半契約 52 個 op（新增 `room.turns`）。
+- 新文件：`docs/turns-memory-plan.md`（含「為什麼不要迷你 DB」與記憶管理器的設計）。
+
+### 要重啟
+
+宿主半多了 `room.turns` ⇒ **重啟一次**。
+
+---
+
+## 2.15.0 — 酒館模式真的開得起來了：preset 改成註冊進 DSH 的名冊
+
+使用者（2026-11-13）：
+
+> 酒館對話好像有點…佢亦無法啟動。那個酒館模式控制回覆的格式
+
+### 問題在哪裡
+
+**DSH 0.2 把「Agent preset」從資料夾改成名冊上的一列**：
+
+| | 舊 | 新（0.2 起） |
+|---|---|---|
+| preset 在哪 | `~/.dsh/.agent-presets/<id>/`（`preset.yml` ＋ `agent.cordis.yml`） | `agentPresets` 服務的名冊；宣告來自 bundle patch，載入器掛載 |
+| 誰讀它 | 舊版 DSH 的 preset 掃描 | **沒有任何程式讀那個資料夾**（upstream `dsh-doc` 的 compositions 文件寫得很直接：*Nothing reads that directory any more.*） |
+
+而插件一直只寫那個資料夾（`lib/preset.js` 的 `ensurePreset()`），所以：
+
+- `preset.ensure` 回 `action: 'created'`、畫面一切正常
+- 但名冊上**沒有** `dsh-tavern`
+- 於是 `session.create({ agentPreset: 'dsh-tavern' })` 查不到 ⇒ **酒館對話開不起來**
+- 而**回覆格式、世界書、角色卡提示詞、每房設定全部掛在那份 agent 面上** ⇒
+  使用者看到的是一整片「酒館模式沒有作用」，而且沒有任何錯誤訊息指向 preset
+
+⚠️ 這是**安靜的失敗**：舊資料夾存在、檔案內容正確、`preset.status` 也說「有」。
+真正的判斷依據只有一個——**名冊上那一筆**。
+
+### 修法
+
+- `lib/preset.js` 新增 `registerAgentPreset()`：向執行中的 `agentPresets` 服務
+  `register()` 一份定義（`id`／`name`／`description`／`order` 與舊的 `preset.yml`
+  一字不差）。**冪等**：名冊上已經有就什麼都不做；兩個呼叫同時註冊時的
+  `Duplicate agent preset` 也當成「已經在了」，不擋開房。
+- 子外掛那一列的 `name` 用 **`file://` 絕對路徑**（`pathToFileURL`）。
+  `register()` 掛載子外掛時用的是**它自己的 baseUrl**，不是我們的套件目錄——
+  相對路徑與套件名都會走散，而失敗同樣是安靜的（名冊上有、標成 broken）。
+  同一台機器上的「嘉立創模式」踩過這一條。
+- `preset.ensure`：有 `agentPresets` 服務就走註冊；**沒有**（舊版 DSH）才退回寫
+  那個舊資料夾。**註冊失敗不會偷偷改寫舊資料夾**——那只會回一個假的成功。
+- `preset.status` 現在同時回報兩邊：`via`（`registry`／`legacy`）、`registered`、
+  `broken`。只有舊目錄存在、名冊上沒有的狀態，面板說得出來。
+- 客戶端 `ensureChatSession()`：`preset.ensure` 回 `ok: false` 就**停下來**並說清楚
+  「preset 沒有註冊成功，請確認 DSH 已重啟」，而不是讓使用者去猜
+  `Unknown agent preset` 是什麼意思。
+
+### 要重啟
+
+宿主半改了 ⇒ **`dsh web`／Desktop 一定要重啟一次**（瀏覽器半的改動重新整理就好）。
+重啟之後第一次開房（或送訊息）就會註冊；既有對話直接恢復，不需要重建。
+
+### 測試／文件
+
+- `test-preset.mjs` 2b：`register` 真的被叫到、子外掛是 `file://` 絕對路徑、
+  `config` 原樣傳遞、名冊已有時不重複註冊、`Duplicate` 當成成功、
+  其他錯誤回 `ok: false`。
+- `smoke.mjs` 11c：走真的 RPC。先關掉 `agentPresets` 驗舊目錄退路，
+  再打開它驗「名冊上多一筆、舊目錄不再被寫」、第二次不重複註冊、`preset.status` 說得出來。
+- `verify.mjs` 的「不准碰使用者的預設 preset」：把「任何 `agentPresets` 字樣」放寬成
+  「`.select()`／`.defaultId`／`remote.settings`／`settings.yaml`」——
+  `register()` 與 `list()` 是**必要**的（理由寫在那一條的註解裡）。
+
+---
+
 ## 2.14.0 — 酒館資料夾＝它在 DSH 的工作區（不再是一堆「未分組」）
 
 使用者：

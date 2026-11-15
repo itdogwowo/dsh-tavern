@@ -24,6 +24,10 @@ const {
   matchesKey,
   normalizeEntries,
   normalizeOrder,
+  normalizeRecursionDepth,
+  normalizeScanDepth,
+  passesProbability,
+  probabilityOf,
   normalizePosition,
   orderOf,
   positionOf,
@@ -195,7 +199,7 @@ const {
   assert.ok(tight.text.length <= 12 + 2 * (tight.entries.length - 1), '接起來的總長要受控')
 
   // 一本書都沒有 / 掃描文字是空的 → 安靜地回空的
-  assert.deepEqual(collectLore([], '酒', {}), { entries: [], text: '', truncated: false })
+  assert.deepEqual(collectLore([], '酒', {}), { entries: [], text: '', truncated: false, recursionDepth: 0 })
   assert.equal(collectLore(null, '酒', {}).text, '', 'books 不是陣列也不能丟錯')
   assert.equal(collectLore(books, '', {}).entries.filter((e) => e.reason === 'constant').length, 1, '空文字只剩 constant')
 
@@ -575,6 +579,212 @@ const {
   console.log('8. 房間的逐書覆寫 OK — 關掉一本、指定位置（贏過書自己）、沒指定時書自己仍贏過預設、壞覆寫不丟錯')
 }
 
+/* --------------------- 10. 跨輪掃描：scanDepth（2.18）--------------------- */
+
+{
+  const book = {
+    id: '深度',
+    data: {
+      entries: {
+        0: { uid: 0, key: ['鳳梨'], content: '【鳳梨】櫃子裡那罐。', scanDepth: 3, order: 100 },
+        1: { uid: 1, key: ['朗姆'], content: '【朗姆】只掃這一輪。', order: 90 },
+      },
+    },
+  }
+  const history = [
+    { role: 'user', text: '前天的鳳梨' },
+    { role: 'assistant', text: '昨天' },
+    { role: 'user', text: '今天沒有那個' },
+  ]
+
+  // 沒有 `scanMessages` ⇒ 只掃這一輪（與以前一字不差）。
+  assert.deepEqual(
+    collectLore([book], '今天沒有那個', {}).entries.map((one) => one.label),
+    [],
+    '沒有 scanMessages 時不會跨輪',
+  )
+
+  // `scanDepth: 3` 看得到三天前那一句；沒有 depth 的條目照舊只掃這一輪。
+  const deep = collectLore([book], '今天沒有那個', { scanMessages: history })
+  assert.deepEqual(deep.entries.map((one) => one.label), ['鳳梨'], '⚠️ scanDepth 真的會看歷史')
+
+  // `scanDepth: 1` 只看最後一則 ⇒ 鳳梨那一句不在範圍裡。
+  const shallowBook = {
+    id: '淺',
+    data: { entries: { 0: { uid: 0, key: ['鳳梨'], content: '【鳳梨】', scanDepth: 1 } } },
+  }
+  assert.deepEqual(collectLore([shallowBook], '今天沒有那個', { scanMessages: history }).entries, [], '深度 1 只看最後一則')
+
+  // 字串形式的 depth 也要收（ST 從 JSON 匯入時常常是字串）。
+  assert.equal(normalizeScanDepth('3'), 3)
+  assert.equal(normalizeScanDepth('x'), 0)
+  assert.equal(normalizeScanDepth(-5), 0)
+  assert.equal(normalizeScanDepth(999), 100, '上限 100')
+  assert.equal(normalizeScanDepth(3.6), 4, '四捨五入')
+
+  // 每條條目掃**不同**的範圍：同一句話要有一條看得到、另一條看不到。
+  const twoDepths = {
+    id: '兩層',
+    data: {
+      entries: {
+        0: { uid: 0, key: ['鳳梨'], content: '深', scanDepth: 3, order: 200 },
+        1: { uid: 1, key: ['鳳梨'], content: '淺', scanDepth: 1, order: 100 },
+      },
+    },
+  }
+  const mixed = collectLore([twoDepths], '今天沒有那個', { scanMessages: history })
+  assert.deepEqual(mixed.entries.map((one) => one.content), ['深'], '⚠️ 每條自己的 depth，不是全體同一段')
+
+  console.log('10. scanDepth OK — 每條自己的範圍、沒有 depth 就照舊、字串與上限都收')
+}
+
+/* ------------------------ 11. 機率：probability（2.18）------------------- */
+
+{
+  assert.equal(probabilityOf({}), 100, '沒有欄位＝100%（行為不變）')
+  assert.equal(probabilityOf({ probability: 0 }), 0)
+  assert.equal(probabilityOf({ probability: '60' }), 60, '字串也要收')
+  assert.equal(probabilityOf({ probability: 200 }), 100, '上限 100')
+  assert.equal(probabilityOf({ probability: 0, useProbability: false }), 100, '⚠️ useProbability:false 關掉骰子')
+
+  const books = [
+    {
+      id: '機率',
+      data: {
+        entries: {
+          0: { uid: 0, key: ['甲'], content: '【甲】', probability: 100, order: 300 },
+          1: { uid: 1, key: ['乙'], content: '【乙】', probability: 0, order: 200 },
+          2: { uid: 2, key: ['丙'], content: '【丙】', probability: 50, order: 100 },
+        },
+      },
+    },
+  ]
+  // 100 ⇒ 一定、0 ⇒ 一定不、50 ⇒ 由注入的 random 決定（測試才可以重現）。
+  const always = collectLore(books, '甲 乙 丙', { random: () => 0.99 })
+  assert.deepEqual(always.entries.map((one) => one.label), ['甲'], '0% 不注入（random 多高都一樣）')
+  const lucky = collectLore(books, '甲 乙 丙', { random: () => 0.2 })
+  assert.deepEqual(lucky.entries.map((one) => one.label), ['甲', '丙'], '50%：0.2 ⇒ 中（20 < 50）')
+  const unlucky = collectLore(books, '甲 乙 丙', { random: () => 0.9 })
+  assert.deepEqual(unlucky.entries.map((one) => one.label), ['甲'], '50%：0.9 ⇒ 不中（90 >= 50）')
+
+  // constant 也吃機率（ST 的順序：先選中，再擲骰）。
+  const constantBook = { id: '常數', data: { entries: { 0: { uid: 0, constant: true, content: '【常數】', probability: 0 } } } }
+  assert.deepEqual(collectLore([constantBook], '任何', {}).entries, [], 'constant 也過骰子')
+
+  assert.equal(passesProbability({ probability: 50 }, () => 0.1), true)
+  assert.equal(passesProbability({ probability: 50 }, () => 0.9), false)
+  assert.equal(passesProbability({ probability: 100 }, undefined), true, '100% 不需要亂數')
+
+  console.log('11. probability OK — 0／50／100、useProbability:false、constant 也過骰子、亂數來源可注入')
+}
+
+/* ------------------------- 12. 遞迴掃描（2.18）------------------------- */
+
+{
+  /**
+   * 書：甲 → 觸發「乙」，乙的內容裡有「丙」，丙只在遞迴裡出現。
+   * 另外丁有 `excludeRecursion`、戊有 `preventRecursion`。
+   */
+  const book = {
+    id: '遞迴',
+    data: {
+      entries: {
+        0: { uid: 0, key: ['甲'], content: '甲說：乙丙丁戊', order: 500 },
+        1: { uid: 1, key: ['乙'], content: '【乙】只被遞迴觸發', order: 400 },
+        2: { uid: 2, key: ['丙'], content: '【丙】delayUntilRecursion', delayUntilRecursion: true, order: 300 },
+        3: { uid: 3, key: ['丁'], content: '【丁】excludeRecursion', excludeRecursion: true, order: 200 },
+        4: { uid: 4, key: ['戊'], content: '【戊】preventRecursion的內容不該再掃', preventRecursion: true, order: 100 },
+        5: { uid: 5, key: ['己'], content: '【己】被戊的內容觸發', order: 50 },
+      },
+    },
+  }
+
+  // 沒開遞迴（明確 0）⇒ 只有第一次命中的甲。
+  const off = collectLore([book], '甲', { recursionDepth: 0 })
+  assert.deepEqual(off.entries.map((one) => one.label), ['甲'], 'recursionDepth: 0 ⇒ 不遞迴')
+  assert.equal(off.recursionDepth, 0)
+
+  // 自動：書裡有遞迴旗標 ⇒ 預設 2 層。
+  const auto = collectLore([book], '甲', {})
+  assert.equal(auto.recursionDepth, 2, '⚠️ 書裡用了遞迴旗標才自動開（沒有旗標的書不變）')
+  const labels = auto.entries.map((one) => one.label).sort()
+  /**
+   * ⚠️ **戊是第一層就會中的**（它的關鍵字在甲的內容裡）；丁只能靠遞迴才被提到，
+   * 但它有 `excludeRecursion` ⇒ 不出現；己只能靠「戊的內容」觸發，而戊是
+   * `preventRecursion` ⇒ 不出現。
+   */
+  assert.deepEqual(labels, ['丙', '乙', '戊', '甲'].sort(), '乙／丙／戊要出現')
+  assert.equal(labels.includes('丁'), false, '⚠️ excludeRecursion：不可以被遞迴觸發')
+  assert.equal(labels.includes('己'), false, '⚠️ preventRecursion：戊的內容不再拿去掃')
+
+  const recursed = auto.entries.find((one) => one.label === '乙')
+  assert.equal(recursed.recursion, 1, '乙是第 1 層遞迴掃到的')
+  const delayed = auto.entries.find((one) => one.label === '丙')
+  assert.equal(delayed.recursion, 1, 'delayUntilRecursion 在遞迴層才出現')
+  assert.equal(auto.entries.find((one) => one.label === '甲').recursion, 0)
+
+  // 深度上限：甲 → 乙，而乙的內容裡有「庚」，庚的內容裡有「辛」。
+  const chain = {
+    id: '鏈',
+    data: {
+      entries: {
+        0: { uid: 0, key: ['甲'], content: '甲乙', order: 300 },
+        1: { uid: 1, key: ['乙'], content: '乙庚', order: 200 },
+        2: { uid: 2, key: ['庚'], content: '庚辛', order: 100 },
+        3: { uid: 3, key: ['辛'], content: '【辛】第三層', order: 50 },
+      },
+    },
+  }
+  // 沒有旗標 ⇒ 自動 0；明確給深度才跑（測試也要能指定）。
+  assert.deepEqual(collectLore([chain], '甲', {}).entries.map((one) => one.label), ['甲'], '沒有旗標 ⇒ 不遞迴')
+  assert.deepEqual(
+    collectLore([chain], '甲', { recursionDepth: 1 }).entries.map((one) => one.label),
+    ['甲', '乙'],
+    '深度 1：只多一層',
+  )
+  assert.deepEqual(
+    collectLore([chain], '甲', { recursionDepth: 2 }).entries.map((one) => one.label),
+    ['甲', '乙', '庚'],
+    '深度 2：兩層（辛在第三層，不會出現）',
+  )
+
+  // 互相引用不會無限迴圈：兩條一直提到彼此。
+  const loop = {
+    id: '環',
+    data: {
+      entries: {
+        0: { uid: 0, key: ['甲'], content: '甲乙', order: 200 },
+        1: { uid: 1, key: ['乙'], content: '乙甲', order: 100 },
+      },
+    },
+  }
+  const looped = collectLore([loop], '甲', { recursionDepth: 5 })
+  assert.deepEqual(looped.entries.map((one) => one.label).sort(), ['乙', '甲'].sort(), '已選過的不會重複（環也停得下來）')
+
+  // preventRecursion：甲的內容不該拿去觸發乙。
+  const blocked = {
+    id: '擋',
+    data: {
+      entries: {
+        0: { uid: 0, key: ['甲'], content: '甲乙', preventRecursion: true, order: 200 },
+        1: { uid: 1, key: ['乙'], content: '【乙】', order: 100 },
+      },
+    },
+  }
+  assert.deepEqual(
+    collectLore([blocked], '甲', { recursionDepth: 2 }).entries.map((one) => one.label),
+    ['甲'],
+    '⚠️ preventRecursion ⇒ 它的內容不再拿去掃',
+  )
+
+  assert.equal(normalizeRecursionDepth(undefined), -1, '沒給＝自動')
+  assert.equal(normalizeRecursionDepth('2'), 2)
+  assert.equal(normalizeRecursionDepth(99), 5, '上限 5')
+  assert.equal(normalizeRecursionDepth(-3), 0)
+
+  console.log('12. 遞迴 OK — 旗標/深度上限/環/preventRecursion、預設不開（有旗標才自動 2 層）')
+}
+
 /* ----------------------------- 跟 default 對齊 ---------------------------- */
 
 {
@@ -584,7 +794,7 @@ const {
   assert.equal(SELECTIVE_LOGIC.NOT_ALL, 1)
   assert.equal(SELECTIVE_LOGIC.NOT_ANY, 2)
   assert.equal(SELECTIVE_LOGIC.AND_ALL, 3)
-  console.log('9. 常數 OK — 預設預算與 selectiveLogic 都跟 ST 對齊')
+  console.log('13. 常數 OK — 預設預算與 selectiveLogic 都跟 ST 對齊')
 }
 
 console.log('\n全部通過 ✅')

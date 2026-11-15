@@ -520,13 +520,236 @@ console.log('1. 匯出 OK — build =', AGENT_BUILD)
   const noBooks = await preStep(makePayload('琴酒'), enterWith(makePayload('琴酒').messages))
   assert.equal(noBooks.messages[0].content.length, 1, 'R11：沒有世界書時原樣放行')
 
-  // useWorldbook: false → 完全不掛 hook
+  /**
+   * `useWorldbook: false` → **世界書不注入，但 hook 還是要掛**。
+   *
+   * ⚠️ 2.16 起這一條改了：記憶（房間層、永遠注入）也走 `agent/pre-step`，
+   * 而「關掉世界書」不該連記憶一起關掉。所以 hook 在、只是世界書那一段不算。
+   */
   listeners.clear()
   apply(ctx, { card: '', useWorldbook: false })
-  assert.equal(listeners.has('agent/pre-step'), false, 'useWorldbook: false 時不該掛 hook')
+  assert.equal(listeners.has('agent/pre-step'), true, '記憶與世界書是兩件事：關掉世界書仍然要掛 hook')
+  const off = await listeners.get('agent/pre-step')(
+    makePayload('今天有琴酒嗎？'),
+    enterWith(makePayload('今天有琴酒嗎？').messages),
+  )
+  assert.equal(off.messages[0].content.length, 1, '世界書關掉 ⇒ 世界書一個字都不注入')
 
   rmSync(dir, { recursive: true, force: true })
   console.log('9. 世界書注入 OK — constant＋關鍵字命中、拒絕時不插手、沒有綁定就放行')
+}
+
+/* ------------------- 跨輪掃描：scanDepth 真的接到歷史（2.18）---------------- */
+
+{
+  __clearCache()
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-tavern-depth-'))
+  const root = join(dir, '酒館')
+  const SID = 'session-depth-0000-1111-2222-333344445555'
+
+  mkdirSync(join(root, 'characters'), { recursive: true })
+  mkdirSync(join(root, 'worldbooks'), { recursive: true })
+  mkdirSync(join(root, '.sessions'), { recursive: true })
+  writeFileSync(join(root, 'characters', '老闆娘.json'), JSON.stringify({ name: '老闆娘', description: '店主。' }))
+  writeFileSync(
+    join(root, '.sessions', `${SID}.json`),
+    JSON.stringify({ sessionId: SID, character: '老闆娘', chat: '夜晚' }),
+  )
+  writeFileSync(
+    join(root, 'worldbooks', '深度.json'),
+    JSON.stringify({
+      entries: {
+        0: { uid: 0, key: ['鳳梨'], content: '【鳳梨】櫃子裡那罐。', scanDepth: 2, order: 100 },
+      },
+    }),
+  )
+
+  const listeners = new Map()
+  const ctx = {
+    effect: (fn) => fn(),
+    systemPrompt: {
+      variable: () => () => {},
+      section: () => () => {},
+      suppressRuntimeContext: () => () => {},
+    },
+    inject: () => ({ then: () => {} }),
+    on(event, listener) {
+      listeners.set(event, listener)
+      return () => {}
+    },
+  }
+  apply(ctx, { card: '', user: '阿明' })
+  const preStep = listeners.get('agent/pre-step')
+  const current = '今天天氣不錯'
+  const payload = (history) => ({
+    agent: {
+      id: SID,
+      session: {
+        header: { cwd: root },
+        // DSH 的 session 有 `deriveMessages()`（投影好、有快取的那一份）。
+        ...(history === undefined ? {} : { deriveMessages: () => history }),
+      },
+    },
+    messages: [{ id: 'm-current', role: 'user', content: [{ type: 'text', text: current }], source: { kind: 'user' } }],
+    turn: 3,
+    step: 1,
+    signal: undefined,
+  })
+  const enterWith = (p) => async () => ({ kind: 'enter', messages: p.messages })
+
+  // ① 這一輪沒提到鳳梨，但**上一輪**提到了 ⇒ scanDepth 2 看得到。
+  const history = [
+    { id: 'm-prev', role: 'user', content: [{ type: 'text', text: '我想吃鳳梨' }] },
+  ]
+  const withHistory = await preStep(payload(history), enterWith(payload(history)))
+  assert.equal(withHistory.messages[0].content.length, 2, '跨輪命中的條目要注入')
+  assert.ok(withHistory.messages[0].content[0].text.includes('【鳳梨】'), '⚠️ 上一輪的關鍵字要算數：' + withHistory.messages[0].content[0].text)
+
+  // ② 沒有 `deriveMessages`（舊 DSH／測試的假 session）⇒ 只有這一輪，不丟錯。
+  const noHistory = await preStep(payload(undefined), enterWith(payload(undefined)))
+  assert.equal(noHistory.messages[0].content.length, 1, '沒有歷史就退回只掃這一輪')
+
+  // ③ 歷史壞掉（`deriveMessages` 丟錯）⇒ 原樣放行，不要讓對話掛掉。
+  const broken = payload(undefined)
+  broken.agent.session.deriveMessages = () => {
+    throw new Error('壞掉的投影')
+  }
+  const survived = await preStep(broken, enterWith(broken))
+  assert.equal(survived.messages[0].content.length, 1, '歷史讀不到就退回這一輪')
+
+  rmSync(dir, { recursive: true, force: true })
+  console.log('9c. scanDepth 接線 OK — session.deriveMessages 真的被拿來掃、沒有歷史或壞掉就退回這一輪')
+}
+
+/* --------------------- 記憶注入：房間層、永遠在（2.16）--------------------- */
+
+{
+  __clearCache()
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-tavern-memory-'))
+  const root = join(dir, '酒館')
+  const SID = 'session-memory-0000-1111-2222-333344445555'
+  const room = 'mem-room-0001'
+
+  mkdirSync(join(root, 'characters'), { recursive: true })
+  mkdirSync(join(root, '.sessions'), { recursive: true })
+  mkdirSync(join(root, 'rooms', room, 'memory'), { recursive: true })
+  writeFileSync(join(root, 'characters', '老闆娘.json'), JSON.stringify({ name: '老闆娘', description: '店主。' }))
+  writeFileSync(
+    join(root, '.sessions', `${SID}.json`),
+    JSON.stringify({ sessionId: SID, character: '老闆娘', room, chat: '夜晚' }),
+  )
+  writeFileSync(
+    join(root, 'rooms', room, 'room.json'),
+    JSON.stringify({ version: 2, name: '夜晚', host: '老闆娘', memoryEnabled: true, memoryPosition: 'in-chat', memoryBudgetChars: 2000 }),
+  )
+  writeFileSync(
+    join(root, 'rooms', room, 'memory', '酒錢.md'),
+    [
+      '---',
+      'id: "mem-0001"',
+      'title: "還欠你一頓飯"',
+      'kind: "thread"',
+      'enabled: true',
+      'order: 10',
+      'position: "inherit"',
+      'source: [3]',
+      'createdAt: "2026-11-13T00:00:00.000Z"',
+      'updatedAt: "2026-11-13T00:00:00.000Z"',
+      '---',
+      '她說過下次你來不用付錢。',
+      '',
+    ].join('\n'),
+  )
+
+  let cardVariable = null
+  const listeners = new Map()
+  const ctx = {
+    effect: (fn) => fn(),
+    systemPrompt: {
+      variable: (_name, fn) => {
+        cardVariable = fn
+        return () => {}
+      },
+      section: () => () => {},
+      suppressRuntimeContext: () => () => {},
+    },
+    inject: () => ({ then: () => {} }),
+    on(event, listener) {
+      listeners.set(event, listener)
+      return () => {}
+    },
+  }
+  apply(ctx, { card: '', user: '阿明' })
+  const preStep = listeners.get('agent/pre-step')
+  assert.equal(typeof preStep, 'function', '記憶也要走 pre-step')
+  const makePayload = (text) => ({
+    agent: { id: SID, session: { header: { cwd: root } } },
+    messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } }],
+    turn: 1,
+    step: 2,
+    signal: undefined,
+  })
+  const enterWith = (messages) => async () => ({ kind: 'enter', messages })
+
+  // ① 預設位置是 in-chat ⇒ 記憶在**訊息**那一邊，不在系統提示裡（KV 快取友善）。
+  const systemText = cardVariable({ agent: { id: SID, session: { header: { cwd: root } } } })
+  assert.equal(systemText.includes('# 記憶'), false, 'in-chat 的記憶不該進系統提示')
+
+  // ② 訊息那一邊看得到（預設位置 in-chat），而且**不需要任何關鍵字**。
+  const injected = await preStep(makePayload('今天天氣不錯'), enterWith(makePayload('今天天氣不錯').messages))
+  assert.equal(injected.messages[0].content.length, 2, '記憶要插一個文字區塊')
+  assert.ok(injected.messages[0].content[0].text.includes('還欠你一頓飯'), '記憶要注入：' + injected.messages[0].content[0].text)
+  assert.ok(injected.messages[0].content[0].text.startsWith('# 記憶'), '記憶在最前面')
+
+  // ③ 這一間房關掉記憶 → 兩邊都沒有，而且原樣放行。
+  writeFileSync(
+    join(root, 'rooms', room, 'room.json'),
+    JSON.stringify({ version: 2, name: '夜晚', host: '老闆娘', memoryEnabled: false }),
+  )
+  const offSystem = cardVariable({ agent: { id: SID, session: { header: { cwd: root } } } })
+  assert.equal(offSystem.includes('# 記憶'), false, '關掉之後系統提示不該有記憶')
+  const offMessages = await preStep(makePayload('今天天氣不錯'), enterWith(makePayload('今天天氣不錯').messages))
+  assert.equal(offMessages.messages[0].content.length, 1, '關掉之後訊息不該被動')
+
+  // ④ 位置改成 system-after → 系統提示看得到（尾巴），訊息那一邊不動。
+  writeFileSync(
+    join(root, 'rooms', room, 'room.json'),
+    JSON.stringify({ version: 2, name: '夜晚', host: '老闆娘', memoryEnabled: true, memoryPosition: 'system-after' }),
+  )
+  const afterSystem = cardVariable({ agent: { id: SID, session: { header: { cwd: root } } } })
+  assert.ok(afterSystem.includes('# 記憶'), 'system-after 要在系統提示裡')
+  assert.ok(afterSystem.includes('還欠你一頓飯'), 'system-after 也要看得到')
+  assert.ok(afterSystem.indexOf('還欠你一頓飯') > afterSystem.indexOf('# 人設'), '要接在角色卡後面')
+  const afterMessages = await preStep(makePayload('今天天氣不錯'), enterWith(makePayload('今天天氣不錯').messages))
+  assert.equal(afterMessages.messages[0].content.length, 1, 'system-after 不會動訊息')
+
+  // ⑤ 預算：兩條長記憶、預算 200 → 只有 order 小的那一條进得去。
+  mkdirSync(join(root, 'rooms', room, 'memory'), { recursive: true })
+  writeFileSync(
+    join(root, 'rooms', room, 'memory', '長的一條.md'),
+    '---\nid: "mem-0002"\ntitle: "長的一條"\norder: 1\nenabled: true\n---\n' + '長'.repeat(150) + '\n',
+  )
+  writeFileSync(
+    join(root, 'rooms', room, 'memory', '長的第二條.md'),
+    '---\nid: "mem-0003"\ntitle: "長的第二條"\norder: 2\nenabled: true\n---\n' + '長'.repeat(150) + '\n',
+  )
+  writeFileSync(
+    join(root, 'rooms', room, 'room.json'),
+    JSON.stringify({ version: 2, name: '夜晚', host: '老闆娘', memoryEnabled: true, memoryPosition: 'in-chat', memoryBudgetChars: 200 }),
+  )
+  const tight = await preStep(makePayload('沒有任何關鍵字'), enterWith(makePayload('沒有任何關鍵字').messages))
+  const tightText = tight.messages[0].content.length === 2 ? tight.messages[0].content[0].text : ''
+  assert.ok(tightText.includes('長的一條'), 'order 小的先放：' + tightText.slice(0, 60))
+  assert.equal(tightText.includes('長的第二條'), false, '放不下的整條跳過')
+
+  // ⑥ 沒有綁定 → 原樣放行（記憶不該讓對話炸掉）。
+  const unbound = makePayload('沒有綁定')
+  unbound.agent.id = 'session-unknown-memory'
+  const passthrough = await preStep(unbound, enterWith(unbound.messages))
+  assert.equal(passthrough.messages[0].content.length, 1, '沒有綁定就原樣放行')
+
+  rmSync(dir, { recursive: true, force: true })
+  console.log('9b. 記憶注入 OK — 房間層、不看關鍵字、可關、位置、預算、沒有綁定就放行')
 }
 
 /* --------------------- 世界書的注入位置（2.6.59）--------------------- */
@@ -1382,17 +1605,30 @@ console.log('1. 匯出 OK — build =', AGENT_BUILD)
    */
   const source = readFileSync(new URL('./lib/agent.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   assert.ok(
-    /const format = renderDirectiveFor\(cardFile\)/.test(source),
-    '⚠️ card variable 裡要真的呼叫 renderDirectiveFor（不然 render.json 是死的）',
+    /const format = renderDirectiveFor\(cardFile, roomRenderModeOf\(binding\)\)/.test(source),
+    '⚠️ card variable 裡要真的呼叫 renderDirectiveFor，而且要把房間的模式傳進去',
   )
   assert.ok(
     /if \(format !== ''\) parts\.push\(format\)/.test(source),
     '⚠️ 而且回空字串時**不可以** push（plain 模式要零指令）',
   )
   assert.ok(
-    source.indexOf('renderDirectiveFor(cardFile)') < source.indexOf('tavernExtras(cardFile, names)'),
+    source.indexOf('const format = renderDirectiveFor') < source.indexOf('const tavernPart = tavernExtras'),
     '格式指令要在 persona／店規**之前**（那是「請你這樣回答」，比故事背景更基礎）',
   )
+
+  /**
+   * ⑦ **房間層只蓋模式**（2.18）。
+   *
+   * ⚠️ 標記／引號／括號**不跟著房間走**：那是「這間店怎麼讀訊息」的定義，
+   * 分散到每一間房會讓同一句話在 A 房是台詞、B 房是旁白。所以這裡只驗 mode。
+   */
+  writeRender({ mode: 'plain' })
+  assert.match(renderDirectiveFor(cardFile, 'marked'), /<台詞>/, '房間選 marked ⇒ 用酒館的標記定義')
+  assert.match(renderDirectiveFor(cardFile, 'structured'), /一行一個 JSON 物件/, '房間選 structured ⇒ JSON 指令')
+  assert.equal(renderDirectiveFor(cardFile, 'nonsense'), '', '不認得的房間模式＝聽酒館的（plain ⇒ 零指令）')
+  writeRender({ mode: 'marked', markers: [{ tag: '台詞', kind: 'speech', who: '' }] })
+  assert.equal(renderDirectiveFor(cardFile, 'plain'), '', '⚠️ 房間選 plain ⇒ 蓋過酒館的 marked（零指令）')
 
   writeRender({ mode: 'plain' })
   rmSync(dir, { recursive: true, force: true })

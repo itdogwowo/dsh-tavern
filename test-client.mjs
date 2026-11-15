@@ -2057,6 +2057,95 @@ function spyRpc(seen, extra) {
     assert.equal(cfg.defaultWho, '甲', 'defaultWho 要傳下去')
   }
 
+  /**
+   * ⑤ 整份寫入：**手改過的 `quotes`／`parens` 不可以被「換模式」清掉。**
+   *
+   * ⚠️ `render.write` 不是 patch（見 `lib/render.js` 的 `writeRender()`），
+   * 所以只送 `{ mode }` 會讓 `normalizeRender()` 用預設值補回那兩組
+   * ——症狀是「換個格式，我自己設的引號就消失了」，而且畫面沒有任何訊息。
+   */
+  assert.equal(typeof r.renderWritePatch, 'function', '要匯出 renderWritePatch（整份寫入的接點）')
+  const handEdited = {
+    mode: 'plain',
+    quotes: [['«', '»']],
+    parens: [['【', '】']],
+    markers,
+    choicesClickable: true,
+  }
+  const keep = r.renderWritePatch(handEdited, { mode: 'marked' })
+  assert.equal(keep.mode, 'marked', '新模式要生效')
+  assert.deepEqual(keep.quotes, handEdited.quotes, '⚠️ 手改的引號不可以被清掉')
+  assert.deepEqual(keep.parens, handEdited.parens, '⚠️ 手改的括號不可以被清掉')
+  assert.deepEqual(keep.markers, markers, '標記要原樣帶回去')
+  assert.equal(keep.choicesClickable, true, '沒改到的欄位要保持原值')
+  // 舊檔案沒有那兩組時**不要硬塞預設值**——那是宿主的責任（它才有 `lib/render.js`）。
+  const bare = r.renderWritePatch({ mode: 'plain' }, { mode: 'marked' })
+  assert.equal('quotes' in bare, false, '沒有就不要送（讓宿主自己補）')
+  assert.equal('parens' in bare, false, '沒有就不要送（讓宿主自己補）')
+
+  /**
+   * ⑥ 房間層只蓋**模式**（2.18）：`modeOverride` 合法時蓋過酒館那一層，
+   *    不合法／空字串時照舊。標記／引號／括號**不跟著房間走**。
+   */
+  const overrideMarkers = [{ tag: '台詞', kind: 'speech', who: '' }]
+  assert.deepEqual(
+    r.parseConfigFromRender({ mode: 'plain', markers: overrideMarkers }, '', 'marked').markers,
+    overrideMarkers,
+    '⚠️ 房間選 marked ⇒ 用酒館的標記定義',
+  )
+  assert.deepEqual(
+    r.parseConfigFromRender({ mode: 'marked', markers: overrideMarkers }, '', 'plain').markers,
+    [],
+    '⚠️ 房間選 plain ⇒ 蓋過酒館的 marked（不對外吐標記）',
+  )
+  assert.deepEqual(
+    r.parseConfigFromRender({ mode: 'plain', markers: overrideMarkers }, '', 'nonsense').markers,
+    [],
+    '不認得的房間模式＝聽酒館的（plain）',
+  )
+  assert.deepEqual(
+    r.parseConfigFromRender({ mode: 'marked', markers: overrideMarkers }, '', '').markers,
+    overrideMarkers,
+    '空字串＝聽酒館的（marked）',
+  )
+
+  /**
+   * ⑦ 編輯器的本機驗證：上限要與 `lib/render.js` 一致，而且壞值要在**送出去之前**
+   *    就給出理由（宿主那一段仍然會再驗一次）。
+   */
+  const { RENDER_LIMITS: hostLimits } = await import('./lib/render.js')
+  assert.deepEqual(r.renderLimits, hostLimits, '⚠️ 標記／引號／括號的上限要等於 lib/render.js')
+  assert.deepEqual(r.renderLimits, { markers: 12, tag: 24, quotes: 8, parens: 6 })
+
+  const clean = r.sanitizeMarkers([
+    { tag: ' 台詞 ', kind: 'speech' },
+    { tag: '', kind: 'narration' },
+    { tag: '旁白', kind: 'narration' },
+  ])
+  assert.equal(clean.problem, '')
+  assert.deepEqual(clean.markers.map((one) => one.tag), ['台詞', '旁白'], '頭尾空白去掉、空列忽略')
+  const dup = r.sanitizeMarkers([
+    { tag: '台詞', kind: 'speech' },
+    { tag: '台詞', kind: 'narration' },
+  ])
+  assert.deepEqual(dup.markers, [{ tag: '台詞', kind: 'narration', who: '' }], '同名：後面的贏（與宿主半一致）')
+  assert.match(r.sanitizeMarkers([{ tag: '有 空白', kind: 'speech' }]).problem, /空白/)
+  assert.match(r.sanitizeMarkers([{ tag: 'a/b', kind: 'speech' }]).problem, /< > \//)
+  const tooMany = []
+  for (let i = 0; i < 13; i += 1) tooMany.push({ tag: 't' + i, kind: 'speech' })
+  assert.match(r.sanitizeMarkers(tooMany).problem, /最多 12 個/)
+
+  const pairs = r.sanitizePairs([['《', '》'], ['', ''], ['「', '」']], '引號')
+  assert.equal(pairs.problem, '')
+  assert.deepEqual(pairs.pairs, [['《', '》'], ['「', '」']], '空的一對忽略')
+  assert.match(r.sanitizePairs([['《', '']], '引號').problem, /左右兩個都要填/)
+  assert.match(r.sanitizePairs([['「', '「']], '引號').problem, /左右不可以一樣/)
+  assert.match(r.sanitizePairs([], '引號').problem, /至少要留一對/, '空陣列不可以送（宿主會當成「不覆寫」）')
+  const quotePairs = []
+  for (let i = 0; i < 9; i += 1) quotePairs.push(['<', '>'])
+  assert.match(r.sanitizePairs(quotePairs, '引號').problem, /最多 8 對/)
+  assert.match(r.sanitizePairs(quotePairs.slice(0, 7), '括號').problem, /最多 6 對/, '括號的上限比較小')
+
   console.log('4s. 回覆格式的鏡射 OK — 三個模式、progressOf／parseChoices 兩邊一致、只有 marked 給標記')
 }
 
@@ -2747,6 +2836,304 @@ function spyRpc(seen, extra) {
   console.log(
     '4w. 房間藏書列 OK — 開關／位置（合併不誤刪）／整條列展開／條目優先序（灰字＝書自己的、打回就還原）、標籤排最左、✎ 修改會跳轉、內容唯讀',
   )
+}
+
+/* --------- 房間的「🧠 記憶」（2.16）--------- */
+
+{
+  /**
+   * 記憶管理器 v1：**純檔案 UI**，不呼叫任何模型。
+   *
+   * 這一節驗的是「按下去真的會發生什麼」：
+   *   - 清單與房間設定都讀得到（`memory.list` ＋ `room.read`）
+   *   - 逐條開關送的是 `{ id, enabled }`（**正文要靠宿主半的合併規則留著**）
+   *   - 刪除是二段確認
+   *   - 「來源」文字框的 `3-7, 12` 會變成整數陣列（對得上 `turns/` 的 seq）
+   *
+   * ⚠️ 清單載入住在 effect，假 React 不跑它 → 用 `__loadRoomMemories()` 驅動。
+   */
+  const { RoomMemoryPane } = exportsObject.__components
+  const { __loadRoomMemories, __memory } = exportsObject
+  assert.ok(RoomMemoryPane !== undefined, '要匯出 RoomMemoryPane（測試出口）')
+  assert.ok(__memory !== undefined, '要匯出記憶的鏡射（給鏡射測試用）')
+
+  // ① 鏡射：位置、預設預算、上下限都要與宿主半一字不差。
+  const host = await import('./lib/memory.js')
+  assert.deepEqual(__memory.positions, host.ROOM_MEMORY_POSITIONS, '⚠️ 房間層的位置清單要等於 lib/memory.js')
+  assert.equal(__memory.budgetDefault, host.DEFAULT_MEMORY_BUDGET_CHARS, '預設預算要一樣')
+  assert.deepEqual(__memory.budgetLimits, host.MEMORY_BUDGET_LIMITS, '上下限要一樣')
+  assert.deepEqual(__memory.positions.includes('inherit'), false, '房間層沒有 inherit（那是條目層的）')
+
+  // ② 「來源」的文字框 → 整數陣列。
+  assert.deepEqual(__memory.parseSource('3-7, 12'), [3, 4, 5, 6, 7, 12], '範圍與逗號都要吃得下')
+  assert.deepEqual(__memory.parseSource('7-3'), [3, 4, 5, 6, 7], '倒過來的範圍也要能理解')
+  assert.deepEqual(__memory.parseSource('3、3，7'), [3, 7], '中文逗號／頓號與重複都要處理')
+  assert.deepEqual(__memory.parseSource('1-9999'), [], '荒謬的範圍直接忽略（不要塞爆記憶體）')
+  assert.deepEqual(__memory.parseSource(''), [], '空字串＝沒有來源')
+  assert.deepEqual(__memory.parseSource('x 3'), [3], '壞片段忽略、好的留著')
+
+  // ③ 畫面：載入 → 清單、設定、按鈕都在。
+  const calls = []
+  let memories = [
+    {
+      id: 'mem-0001',
+      title: '還欠你一頓飯',
+      kind: 'thread',
+      enabled: true,
+      order: 20,
+      position: 'inherit',
+      source: [3, 7],
+      body: '她說過下次你來不用付錢。',
+    },
+    {
+      id: 'mem-0002',
+      title: '關掉的一條',
+      kind: 'note',
+      enabled: false,
+      order: 100,
+      position: 'in-chat',
+      source: [],
+      body: '不該注入。',
+    },
+  ]
+  let roomSettings = { memoryEnabled: true, memoryPosition: 'in-chat', memoryBudgetChars: 2000 }
+  const fakeRpc = (op, args) => {
+    calls.push({ op, args })
+    if (op === 'memory.list') return Promise.resolve(memories)
+    if (op === 'room.read') return Promise.resolve({ ...roomSettings })
+    if (op === 'room.write') {
+      roomSettings = { ...roomSettings, ...args.patch }
+      return Promise.resolve({ ...roomSettings })
+    }
+    if (op === 'memory.write') {
+      const patch = args.patch ?? {}
+      if (patch.id !== undefined && patch.id !== '') {
+        const at = memories.findIndex((one) => one.id === patch.id)
+        if (at >= 0) memories[at] = { ...memories[at], ...patch }
+      } else {
+        memories = memories.concat([{ id: 'mem-new', enabled: true, order: 100, source: [], body: '', ...patch }])
+      }
+      return Promise.resolve({ memory: memories[memories.length - 1], dropped: [] })
+    }
+    if (op === 'memory.delete') {
+      memories = memories.filter((one) => one.id !== args.memoryId)
+      return Promise.resolve({ removed: true })
+    }
+    return Promise.resolve({})
+  }
+  const selected = { character: '老闆娘', room: 'mem-room-0001', name: '雨夜' }
+  const props = { rpc: fakeRpc, selected, tavernId: 't1' }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  reactImpl.resetHooks()
+  renderComponent(RoomMemoryPane, props)
+  await __loadRoomMemories()
+  let tree = renderComponent(RoomMemoryPane, props)
+  let text = flatten(tree)
+
+  assert.ok(text.includes('這一間房自己的長期記憶'), '要說清楚它是什麼：' + text.slice(0, 120))
+  assert.ok(text.includes('還欠你一頓飯'), '清單要看得到標題')
+  assert.ok(text.includes('她說過下次你來不用付錢') || text.includes('不用付錢'), '正文摘要要看得到')
+  assert.ok(text.includes('thread'), '分類要看得到')
+  assert.ok(text.includes('來源 3、7'), '來源要看得到：' + text)
+  assert.ok(text.includes('關掉的一條'), '關掉的記憶也要列出來（只是不注入）')
+  assert.ok(text.includes('＋ 新增記憶'), '要有新增')
+  assert.ok(text.includes('儲存記憶設定'), '設定要能存')
+  assert.ok(
+    calls.some((one) => one.op === 'memory.list') && calls.some((one) => one.op === 'room.read'),
+    '要同時讀清單與房間設定（一個帶清單、一個帶三格）',
+  )
+
+  // ④ 逐條開關：送 `{ id, enabled }`（**正文不可以被一起送**，那是宿主半合併的責任）。
+  calls.length = 0
+  const toggles = collect(tree, (el) => el.type === 'input' && el.props['aria-label'] === '注入')
+  assert.equal(toggles.length, 2, '每一條記憶都要有一個注入開關')
+  await toggles[0].props.onChange({ target: { checked: false } })
+  await tick()
+  const toggleCall = calls.find((one) => one.op === 'memory.write')
+  assert.ok(toggleCall !== undefined, '要送 memory.write')
+  assert.deepEqual(toggleCall.args.patch, { id: 'mem-0001', enabled: false }, '只送 id 與 enabled（正文留給宿主合併）')
+
+  // ⑤ 房間設定：按儲存會把三格一起送（整份寫入，不是 patch 一格）。
+  calls.length = 0
+  tree = renderComponent(RoomMemoryPane, props)
+  const saveBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('儲存記憶設定'))[0]
+  assert.ok(saveBtn !== undefined, '要找得到「儲存記憶設定」')
+  await saveBtn.props.onClick()
+  await tick()
+  const roomCall = calls.find((one) => one.op === 'room.write')
+  assert.ok(roomCall !== undefined, '要送 room.write')
+  assert.deepEqual(
+    roomCall.args.patch,
+    { memoryEnabled: true, memoryPosition: 'in-chat', memoryBudgetChars: 2000 },
+    '三格都要送（不然會把別的欄位清成預設）',
+  )
+
+  // ⑥ 刪除是二段確認：第一次只提醒，第二次才真的送。
+  calls.length = 0
+  tree = renderComponent(RoomMemoryPane, props)
+  const delBtn = collect(tree, (el) => el.type === 'button' && flatten(el).trim() === '刪除')[0]
+  assert.ok(delBtn !== undefined, '要有刪除')
+  await delBtn.props.onClick()
+  assert.equal(calls.some((one) => one.op === 'memory.delete'), false, '第一次按不可以刪')
+  tree = renderComponent(RoomMemoryPane, props)
+  assert.ok(flatten(tree).includes('再按一次'), '要提示再按一次')
+  const confirmBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('確定刪除'))[0]
+  assert.ok(confirmBtn !== undefined, '第二次要變成「確定刪除」')
+  await confirmBtn.props.onClick()
+  await tick()
+  const delCall = calls.find((one) => one.op === 'memory.delete')
+  assert.ok(delCall !== undefined, '第二次要真的送 memory.delete')
+  assert.equal(delCall.args.memoryId, 'mem-0001', '要帶那一條的 id')
+
+  // ⑦ 新增：打開編輯器，而且有「來源」那一格（對得上 turns/ 的 seq）。
+  tree = renderComponent(RoomMemoryPane, props)
+  const addBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('＋ 新增記憶'))[0]
+  assert.ok(addBtn !== undefined, '要有新增按鈕')
+  addBtn.props.onClick()
+  tree = renderComponent(RoomMemoryPane, props)
+  const editorText = flatten(tree)
+  assert.ok(editorText.includes('新增一條記憶'), '要打開編輯器')
+  assert.ok(editorText.includes('標題'), '要有標題')
+  assert.ok(editorText.includes('內容'), '要有內容')
+  assert.ok(editorText.includes('來源（哪幾則訊息）'), '要有來源那一格')
+  assert.ok(editorText.includes('儲存這一條'), '要有儲存')
+
+  reactImpl.resetHooks()
+  console.log('4x. 房間記憶 UI OK — 清單／設定／逐條開關只送 id＋enabled／二段刪除／新增編輯器／來源鏡射')
+}
+
+/* --------- 回覆格式的編輯器與房間層覆寫（2.18）--------- */
+
+{
+  /**
+   * 這一節補的是「**控制**回覆格式」的另外一半：
+   *
+   *   1. `render.json` 的 `markers`／`quotes`／`parens` 以前**只能手改 JSON**，
+   *      介面只有「模式」與「選項可不可以點」。
+   *   2. 回覆格式以前是**酒館層**；現在每一間房可以選自己的**模式**
+   *      （只蓋模式，標記／引號仍然是整間店的定義）。
+   *
+   * ⚠️ 編輯器是**草稿**：改了不送，按「儲存標記與符號」才寫。所以測試要
+   *    按儲存，而不是看到 `onChange` 就期待 `render.write`。
+   */
+  const { MapTavernActions, TavernChatPage: ChatPage } = exportsObject.__components
+  const { __setRpc, __selectChat, __setChatTab } = exportsObject
+  const seen = []
+  __setRpc((op, args) => {
+    seen.push({ op, args })
+    if (op === 'render.write') return Promise.resolve(args.patch)
+    if (op === 'room.write') return Promise.resolve(Object.assign({}, args.patch))
+    return Promise.resolve({})
+  })
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const buttonsWith = (tree, label) =>
+    collect(tree, (el) => el.type === 'button' && flatten(el).includes(label))
+
+  const baseRender = {
+    mode: 'marked',
+    markers: [
+      { tag: '台詞', kind: 'speech', who: '' },
+      { tag: '旁白', kind: 'narration', who: '' },
+    ],
+    quotes: [['「', '」'], ['『', '』']],
+    parens: [['（', '）']],
+    choicesClickable: false,
+  }
+  const tavernActionsProps = {
+    tavern: { id: 't1', name: '店', icon: '' },
+    render: baseRender,
+    settings: {},
+    commit: function () {},
+    reload: function () {},
+  }
+
+  // ① 三組編輯器都在，而且**看得到目前的內容**。
+  reactImpl.resetHooks()
+  let tree = renderComponent(MapTavernActions, tavernActionsProps)
+  let text = flatten(tree)
+  assert.ok(text.includes('標記（只影響「標記」模式）'), '要有標記編輯器：' + text.slice(0, 200))
+  assert.ok(text.includes('引號（推理用的排版慣例'), '要有引號編輯器')
+  assert.ok(text.includes('括號（推理用的排版慣例'), '要有括號編輯器')
+  assert.ok(text.includes('儲存標記與符號'), '要有儲存鍵')
+  assert.ok(text.includes('標籤名不可以有空白或 < > /'), '要說清楚標籤名的限制')
+
+  // ② 改一個標籤名 → 按儲存 → **整份**送出（markers＋quotes＋parens）。
+  const tagInput = collect(tree, (el) => el.props['aria-label'] === '標記 1 的名字')[0]
+  assert.ok(tagInput !== undefined, '要找得到第一個標籤名的輸入框')
+  assert.equal(tagInput.props.value, '台詞', '要顯示目前的值')
+  tagInput.props.onChange({ target: { value: '說話' } })
+  tree = renderComponent(MapTavernActions, tavernActionsProps)
+  buttonsWith(tree, '儲存標記與符號')[0].props.onClick()
+  await tick()
+  const write = seen.filter((one) => one.op === 'render.write').pop()
+  assert.ok(write !== undefined, '要送 render.write')
+  assert.equal(write.args.patch.markers[0].tag, '說話', '改過的標籤要送出去')
+  assert.deepEqual(write.args.patch.quotes, baseRender.quotes, '引號也要原樣帶著（整份寫入）')
+  assert.deepEqual(write.args.patch.parens, baseRender.parens, '括號也要原樣帶著（整份寫入）')
+
+  // ③ 不合法的標籤名：**在本機就擋下來**，一個字都不送，並說出原因。
+  reactImpl.resetHooks()
+  seen.length = 0
+  tree = renderComponent(MapTavernActions, tavernActionsProps)
+  collect(tree, (el) => el.props['aria-label'] === '標記 1 的名字')[0].props.onChange({
+    target: { value: '有 空白' },
+  })
+  tree = renderComponent(MapTavernActions, tavernActionsProps)
+  buttonsWith(tree, '儲存標記與符號')[0].props.onClick()
+  await tick()
+  assert.equal(seen.some((one) => one.op === 'render.write'), false, '⚠️ 不合法就不可以送')
+  assert.ok(flatten(renderComponent(MapTavernActions, tavernActionsProps)).includes('空白'), '要說出原因')
+
+  // ④ 引號：改左邊那一個字 → 存下去（兩邊不可以一樣、至少要留一對在上面的純函式驗過）。
+  reactImpl.resetHooks()
+  seen.length = 0
+  tree = renderComponent(MapTavernActions, tavernActionsProps)
+  const quoteLeft = collect(tree, (el) => el.props['aria-label'] === '引號 1 的左邊')[0]
+  assert.ok(quoteLeft !== undefined, '要有引號的左邊')
+  quoteLeft.props.onChange({ target: { value: '《' } })
+  tree = renderComponent(MapTavernActions, tavernActionsProps)
+  buttonsWith(tree, '儲存標記與符號')[0].props.onClick()
+  await tick()
+  const quoteWrite = seen.filter((one) => one.op === 'render.write').pop()
+  assert.deepEqual(quoteWrite.args.patch.quotes, [['《', '」'], ['『', '』']], '改過的那一對要送出去')
+
+  // ⑤ 房間層：⚙️ 房間 多一格「這一間房的回覆格式」，選了就送 `room.write`。
+  reactImpl.resetHooks()
+  seen.length = 0
+  const room = {
+    character: '老闆娘',
+    room: 'm1k3x9-a7f2',
+    name: '夜晚',
+    file: 'm1k3x9-a7f2/chat.jsonl',
+    roomPrompt: '',
+    allowTools: 'inherit',
+    renderMode: 'marked',
+    temperature: null,
+    maxTokens: null,
+    stop: null,
+  }
+  __selectChat(room)
+  __setChatTab('room')
+  const pane = renderComponent(ChatPage, {})
+  const select = collect(pane, (el) => el.props['aria-label'] === '這一間房的回覆格式')[0]
+  assert.ok(select !== undefined, '「⚙️ 房間」要有回覆格式那一格：' + flatten(pane).slice(0, 200))
+  assert.equal(select.props.value, 'marked', '要顯示房間自己的值')
+  assert.deepEqual(
+    select.props.children.map((one) => String(one.props.value)),
+    ['', 'plain', 'marked', 'structured'],
+    '選項：聽酒館的＋三個模式',
+  )
+  select.props.onChange({ target: { value: 'structured' } })
+  await tick()
+  const roomWrite = seen.filter((one) => one.op === 'room.write').pop()
+  assert.ok(roomWrite !== undefined, '要送 room.write')
+  assert.deepEqual(roomWrite.args.patch, { renderMode: 'structured' }, '只送模式，不送標記／引號')
+
+  __setChatTab('chat')
+  __selectChat(null)
+  reactImpl.resetHooks()
+  console.log('4y. 回覆格式編輯器 OK — 標記／引號／括號草稿與儲存、本機擋壞值、房間層只蓋模式')
 }
 
 /* --------- 欄位說明：`?` 平時摺疊（2.6.60）--------- */
@@ -4977,8 +5364,8 @@ function spyRpc(seen, extra) {
     )
     assert.deepEqual(
       tabs.map((one) => one.props.children),
-      ['💬 對話', '🖼️ 插圖', '⚙️ 房間', '📖 藏書', '🕸️ 工作樓', '📄 檔案'],
-      '對話頁要有六個分頁（跟分區列同一組樣式）——📖 藏書 與 🕸️ 工作樓 都是這一間房自己的',
+      ['💬 對話', '🖼️ 插圖', '⚙️ 房間', '📖 藏書', '🧠 記憶', '🕸️ 工作樓', '📄 檔案'],
+      '對話頁要有七個分頁（跟分區列同一組樣式）——📖 藏書、🧠 記憶、🕸️ 工作樓 都是這一間房自己的',
     )
     assert.match(tabs[0].props.className, /dsh-tv-zoneOn/, '預設要停在「對話」')
 
@@ -5007,6 +5394,11 @@ function spyRpc(seen, extra) {
     )
     assert.ok(onFile.includes('room.json'), '而且要指出設定檔在哪（那是使用者要改的東西）')
     assert.ok(onFile.includes('複製路徑'), '要給「複製路徑」——使用者要的是能直接貼進檔案總管')
+    // 每句一檔（2.16）：分頁要看得到「它是投影、可以重建」，而且有按鈕。
+    assert.ok(onFile.includes('turns/'), '要看得到 turns/ 這個資料夾：' + onFile.slice(0, 200))
+    assert.ok(onFile.includes('每則訊息一個 .md'), '要說明一則一檔')
+    assert.ok(onFile.includes('可以整包刪掉重建'), '⚠️ 要說清楚它是投影，不是第二份真相')
+    assert.ok(onFile.includes('📝 匯出每句一檔'), '要有匯出按鈕')
     assert.equal(onFile.includes('加入插圖'), false, '檔案分頁不該有插圖管理器')
 
     // P4：房間的 session 不見了，要在**送訊息前**說（不是送出後才讓使用者發現）。

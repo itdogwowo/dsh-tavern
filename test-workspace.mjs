@@ -1407,6 +1407,245 @@ try {
     console.log('15b. 訊息附件 OK — 存進 extra.media、只有附件也寫得進去、壞資料被丟掉')
   }
 
+  /* ------------------ 15c. 每句一檔的投影（`turns/`）--------------------- */
+
+  {
+    // 使用者：「如果需要的話可以直接每句對話變成一個具體的文件」。
+    // ⚠️ 它是**投影**：`chat.jsonl` 一個字都不動，`turns/` 由它生成、可重建。
+    const ws = new TavernWorkspace(join(root, 'turns-shop'))
+    await ws.ensure()
+    const room = (await ws.createRoom('老闆娘', '夜色')).room
+    const roomDir = join(root, 'turns-shop', 'rooms', room)
+
+    assert.deepEqual(await ws.readRoomMessages('老闆娘', room), [], '一開始沒有訊息')
+
+    await ws.appendRoomMessages('老闆娘', room, [
+      { name: '阿明', isUser: true, text: '來一杯。' },
+      { name: '老闆娘', isUser: false, text: '「坐吧。」\n她把杯子推過來。' },
+      { name: '系統', isSystem: true, text: '（雨停了）' },
+    ])
+    const before = await readFile(join(roomDir, 'chat.jsonl'), 'utf8')
+
+    const made = await ws.projectRoomTurns('老闆娘', room)
+    assert.equal(made.count, 3, '三則訊息 → 三個檔案')
+    assert.equal(made.removed, 0, '第一次沒有舊檔要清')
+    assert.equal(made.dir, join(roomDir, 'turns'))
+    const files = (await readdir(made.dir)).sort()
+    assert.deepEqual(files, ['000001.md', '000002.md', '000003.md'], '檔名照序號補零：排序＝對話順序')
+
+    const first = await readFile(join(made.dir, '000001.md'), 'utf8')
+    // front matter 只放原文就有的東西；⚠️ 不要放解析結果（I3）。
+    assert.match(first, /^---\nseq: 1\n/, '要有 YAML front matter 與序號：' + first.slice(0, 80))
+    assert.match(first, /who: "阿明"/, '誰說的（JSON 字串＝合法 YAML）')
+    assert.match(first, /role: user/, '角色')
+    assert.match(first, /at: "\d{4}-\d{2}-\d{2}T/, '時間')
+    assert.ok(first.endsWith('來一杯。\n'), '正文要一字不動地留在 front matter 後面')
+    assert.equal(/kind:/.test(first), false, '⚠️ 不要寫解析出來的 kind（解析只發生在渲染期）')
+
+    const second = await readFile(join(made.dir, '000002.md'), 'utf8')
+    assert.ok(second.includes('「坐吧。」\n她把杯子推過來。'), '多行正文要原樣保留')
+    assert.match((await readFile(join(made.dir, '000003.md'), 'utf8')), /role: system/, '系統訊息也要有自己的檔案')
+
+    // ⚠️ 投影不是真相：`chat.jsonl` 一個字都不能變。
+    assert.equal(await readFile(join(roomDir, 'chat.jsonl'), 'utf8'), before, 'chat.jsonl 一個字都不可以動')
+
+    // 再按一次是冪等的：同樣三份，不要多出暫存檔。
+    const again = await ws.projectRoomTurns('老闆娘', room)
+    assert.equal(again.count, 3)
+    assert.equal(again.removed, 0, '同樣的內容再投影一次不該刪任何東西')
+    assert.deepEqual((await readdir(made.dir)).sort(), files, '重複投影不可以長出額外的檔案')
+
+    // 使用者自己在 turns/ 放的東西**不准被清掉**。
+    await writeFile(join(made.dir, '筆記.md'), '我自己寫的\n')
+    // 少一則（模擬刪訊息之後重建）→ 舊投影要清掉，但筆記要留著。
+    const trimmed = await ws.projectRoomTurns('老闆娘', room)
+    assert.equal(trimmed.count, 3)
+    assert.equal(trimmed.removed, 0)
+    await rm(join(roomDir, 'chat.jsonl'))
+    // 標頭 ＋ 前兩則（＝少掉第三則）。
+    await writeFile(join(roomDir, 'chat.jsonl'), before.split('\n').filter((line) => line !== '').slice(0, 3).join('\n') + '\n')
+    const afterTrim = await ws.projectRoomTurns('老闆娘', room)
+    assert.equal(afterTrim.count, 2, '現在只有兩則（標頭＋前兩則）')
+    assert.equal(afterTrim.removed, 1, '第三個投影要被清掉')
+    const left = (await readdir(made.dir)).sort()
+    assert.deepEqual(left, ['000001.md', '000002.md', '筆記.md'], '⚠️ 只清我們的檔名，使用者的筆記要留著')
+
+    // 路徑跳脫：房間 id 會變成資料夾名，`../` 一定要擋下來。
+    await assert.rejects(() => ws.projectRoomTurns('老闆娘', '../escape'), /房間|路徑/, '不安全的路徑要拒絕')
+
+    console.log('15c. 每句一檔投影 OK — 一則一檔、front matter 只放原文、jsonl 不動、可重建、不碰使用者的檔案')
+  }
+
+  /* ------------------------ 15d. 記憶的存取與改名 -------------------------- */
+
+  {
+    // 使用者：「記憶管理器這些」。一間房自己的長期記憶：一條一個 `.md`，
+    // front matter 是受控方言，**id 是身分**（改標題不改 id）。
+    const ws = new TavernWorkspace(join(root, 'memory-shop'))
+    await ws.ensure()
+    const room = (await ws.createRoom('老闆娘', '記憶')).room
+    const dir = join(root, 'memory-shop', 'rooms', room, 'memory')
+
+    assert.deepEqual(await ws.listMemories('老闆娘', room), [], '一開始沒有記憶，也不該建立資料夾')
+
+    const created = await ws.writeMemory('老闆娘', room, {
+      title: '阿玉的口頭禪',
+      kind: 'canon',
+      order: 20,
+      source: [7, 3],
+      body: '她不耐煩的時候會說：「急什麼，酒又不會跑。」',
+    })
+    assert.equal(created.dropped.length, 0, '合法的輸入不該被丟掉任何一項：' + created.dropped.join('、'))
+    assert.equal(created.memory.file, '阿玉的口頭禪.md', '檔名由標題推導（可讀）')
+    assert.equal(typeof created.memory.id, 'string', '要產生 id')
+    const id = created.memory.id
+
+    const text = await readFile(join(dir, '阿玉的口頭禪.md'), 'utf8')
+    assert.match(text, /^---\n/, '要是一份有 front matter 的 markdown：' + text.slice(0, 40))
+    assert.ok(text.includes('kind: "canon"'), '分類')
+    assert.ok(text.includes('source: [3,7]'), '來源要排序、去重')
+    assert.ok(text.includes('position: "inherit"'), '預設位置是 inherit（跟房間）')
+    assert.ok(text.includes('她不耐煩的時候會說'), '正文')
+
+    const listed = await ws.listMemories('老闆娘', room)
+    assert.equal(listed.length, 1)
+    assert.equal(listed[0].id, id)
+    assert.equal(listed[0].title, '阿玉的口頭禪')
+    assert.deepEqual(listed[0].source, [3, 7])
+    assert.equal(listed[0].enabled, true)
+    assert.equal(listed[0].body.includes('酒又不會跑'), true, '正文要讀得回來')
+
+    // 同一個標題再新增一條 → 檔名自動編號，兩條都在（不可以互相蓋掉）。
+    const second = await ws.writeMemory('老闆娘', room, { title: '阿玉的口頭禪', body: '第二條' })
+    assert.equal(second.memory.file, '阿玉的口頭禪-2.md', '撞名要編號')
+    assert.equal((await ws.listMemories('老闆娘', room)).length, 2)
+
+    // ⚠️ 改標題 → 檔案改名、**id 不變**、建立時間不變。
+    const renamed = await ws.writeMemory('老闆娘', room, { id, title: '阿玉的招呼', body: '改過的正文' })
+    assert.equal(renamed.memory.id, id, '⚠️ 改標題不可以改 id（那是身分）')
+    assert.equal(renamed.memory.file, '阿玉的招呼.md')
+    assert.equal(renamed.memory.createdAt, created.memory.createdAt, '建立時間不該被改寫')
+    assert.equal(renamed.memory.updatedAt === created.memory.updatedAt, false, '更新時間要動')
+    await assert.rejects(() => readFile(join(dir, '阿玉的口頭禪.md')), /ENOENT/, '舊檔要清掉（不是兩份）')
+    assert.equal((await readFile(join(dir, '阿玉的招呼.md'), 'utf8')).includes('改過的正文'), true)
+
+    // 使用者手改 front matter（多加一個我們不認得的鍵）→ 我們重存時不可以洗掉。
+    const withExtra = (await readFile(join(dir, '阿玉的招呼.md'), 'utf8')).replace(
+      '---\n',
+      '---\nmood: "salty"\n',
+    )
+    await writeFile(join(dir, '阿玉的招呼.md'), withExtra)
+    await ws.writeMemory('老闆娘', room, { id, body: '再改一次' })
+    const kept = await readFile(join(dir, '阿玉的招呼.md'), 'utf8')
+    assert.ok(kept.includes('mood: "salty"'), '⚠️ 不認得的欄位要原樣留著：' + kept)
+    assert.ok(kept.includes('再改一次'), '正文要更新')
+
+    // 壞 id／不存在的 id 都要明確報錯（不可以安靜地新增一條）。
+    await assert.rejects(() => ws.writeMemory('老闆娘', room, { id: '../escape', body: 'x' }), /id 不合法/)
+    await assert.rejects(() => ws.writeMemory('老闆娘', room, { id: 'nope-0000', body: 'x' }), /找不到這條記憶/)
+
+    // 手寫檔沒有 id → 用檔名推一個**穩定**的 id（同一個檔名不能每次換 id）。
+    await writeFile(join(dir, '手寫的一條.md'), '---\ntitle: "手寫的一條"\n---\n只有正文\n')
+    const hand = await ws.listMemories('老闆娘', room)
+    const first = hand.find((one) => one.file === '手寫的一條.md')
+    assert.ok(first !== undefined, '手寫檔也要列出來')
+    const again = (await ws.listMemories('老闆娘', room)).find((one) => one.file === '手寫的一條.md')
+    assert.equal(first.id, again.id, '⚠️ 沒有 id 的手寫檔，每次讀都要同一個 id')
+    assert.equal(first.title, '手寫的一條', 'front matter 的標題')
+
+    // 刪除：只刪那一份檔案；不存在的要報錯。
+    const gone = await ws.deleteMemory('老闆娘', room, id)
+    assert.equal(gone.removed, true)
+    await assert.rejects(() => readFile(join(dir, '阿玉的招呼.md')), /ENOENT/)
+    await assert.rejects(() => ws.deleteMemory('老闆娘', room, id), /找不到這條記憶/)
+    assert.equal((await ws.listMemories('老闆娘', room)).length, 2, '其他記憶不受影響')
+
+    console.log('15d. 記憶存取 OK — 一條一檔、改標題不改 id、手改欄位保留、壞 id 報錯、手寫檔 id 穩定')
+  }
+
+  /* ---------------------- 15e. 房間的記憶設定（三格） ---------------------- */
+
+  {
+    const ws = new TavernWorkspace(join(root, 'memory-settings-shop'))
+    await ws.ensure()
+    const room = (await ws.createRoom('老闆娘', '記憶設定')).room
+
+    const defaults = await ws.readRoom('老闆娘', room)
+    assert.equal(defaults.memoryEnabled, true, '預設開著')
+    assert.equal(defaults.memoryPosition, 'in-chat', '預設接在最新訊息前')
+    assert.equal(defaults.memoryBudgetChars, 2000, '預設預算 2000 字')
+
+    const written = await ws.writeRoom('老闆娘', room, {
+      memoryEnabled: false,
+      memoryPosition: 'system-after',
+      memoryBudgetChars: 500,
+    })
+    assert.deepEqual(written.dropped ?? [], [], '合法的值不該被回報：' + String(written.dropped ?? []))
+    const back = await ws.readRoom('老闆娘', room)
+    assert.equal(back.memoryEnabled, false, 'false 是明確的決定（不是沒設）')
+    assert.equal(back.memoryPosition, 'system-after')
+    assert.equal(back.memoryBudgetChars, 500)
+
+    // 清單那一邊也要看得到（「🧠 記憶」那一頁靠它顯示目前的值）。
+    const listed = (await ws.listRooms()).find((one) => one.room === room)
+    assert.equal(listed.memoryPosition, 'system-after')
+    assert.equal(listed.memoryBudgetChars, 500)
+
+    // 壞值：回報、落回預設，而且**不會把已經設好的值蓋掉**以外的地方。
+    const bad = await ws.writeRoom('老闆娘', room, { memoryPosition: 'nope', memoryBudgetChars: 'x' })
+    assert.equal(bad.dropped.length, 2, '位置與預算各一筆：' + bad.dropped.join('、'))
+    const fixed = await ws.readRoom('老闆娘', room)
+    assert.equal(fixed.memoryPosition, 'in-chat', '壞位置落回預設')
+    assert.equal(fixed.memoryBudgetChars, 2000, '壞預算落回預設')
+    assert.equal(fixed.memoryEnabled, false, '沒送到的欄位要保持原值')
+
+    // `inherit` 在房間層沒有意義 → 落回預設，不要存一個繼承給自己。
+    const inherit = await ws.writeRoom('老闆娘', room, { memoryPosition: 'inherit' })
+    assert.equal((await ws.readRoom('老闆娘', room)).memoryPosition, 'in-chat')
+    assert.equal((inherit.dropped ?? []).length, 0, 'inherit 不算壞值（只是沒有意義）')
+
+    console.log('15e. 房間記憶設定 OK — 三格預設、寫入、清單投影、壞值回報、inherit 落回預設')
+  }
+
+  /* ------------------- 15f. 房間的回覆格式模式（2.18）--------------------- */
+
+  {
+    const ws = new TavernWorkspace(join(root, 'render-mode-shop'))
+    await ws.ensure()
+    const room = (await ws.createRoom('老闆娘', '格式')).room
+
+    // 預設：聽酒館的（空字串）——既有房間的行為一個字都不變。
+    assert.equal((await ws.readRoom('老闆娘', room)).renderMode, '', '預設＝聽酒館的')
+
+    const saved = await ws.writeRoom('老闆娘', room, { renderMode: 'marked' })
+    assert.equal(saved.renderMode, 'marked', '合法的模式要存下來')
+    assert.equal((await ws.readRoom('老闆娘', room)).renderMode, 'marked')
+
+    // 清單那一邊也要看得到（客戶端靠它算「這一間房怎麼解析訊息」）。
+    const listed = (await ws.listRooms()).find((one) => one.room === room)
+    assert.equal(listed.renderMode, 'marked', '房間清單的投影要帶 renderMode')
+
+    // 空字串＝清掉、回到聽酒館的。
+    await ws.writeRoom('老闆娘', room, { renderMode: '' })
+    assert.equal((await ws.readRoom('老闆娘', room)).renderMode, '')
+
+    // 壞值：回報，而且**不會把已經設好的值清掉**（留著上一個合法的選擇）。
+    await ws.writeRoom('老闆娘', room, { renderMode: 'structured' })
+    const bad = await ws.writeRoom('老闆娘', room, { renderMode: 'nonsense' })
+    assert.equal(bad.dropped.length, 1, '壞值要回報：' + JSON.stringify(bad.dropped))
+    assert.match(String(bad.dropped[0]), /^renderMode/, '要說是 renderMode 被丟掉')
+    assert.equal((await ws.readRoom('老闆娘', room)).renderMode, 'structured', '⚠️ 壞值不可以清掉上一個合法值')
+
+    // 手改的壞值：讀取時當作「聽酒館的」，而且**不改檔案**。
+    const file = join(root, 'render-mode-shop', 'rooms', room, 'room.json')
+    const before = await readFile(file, 'utf8')
+    await writeFile(file, before.replace('"structured"', '"nonsense"'))
+    assert.equal((await ws.readRoom('老闆娘', room)).renderMode, '', '讀到壞值＝聽酒館的（不要丟錯）')
+    assert.equal((await readFile(file, 'utf8')).includes('nonsense'), true, '⚠️ 讀取不改檔案')
+
+    console.log('15f. 房間回覆格式 OK — 預設聽酒館、寫入、清單投影、壞值回報且不清掉合法值、讀取不改檔')
+  }
+
   /* ------------------------------- 16. 對話改名 ------------------------------- */
 
   {

@@ -31,30 +31,131 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 
 | | |
 |---|---|
-| 版本 | **2.14.0**（酒館資料夾＝它在 DSH 的工作區，房間的 session 不再落到「未分組」；2.13.0 是店面元素：每間店的 `shop.json` 招牌／店面樣式＋**破框**＋邊框形狀／屋簷／植物／窗／門；街的彩旗；店面吃該酒館 theme 色盤、街道骨架與路面維持 DSH；街頁可捲動。2.8.0 把街搬進插件頁／主面板、房間改 `rooms/<roomId>/` 並自動遷移）。工作樓的資料層／執行器／畫布在 2.7.0。**push 一律要先問使用者** |
+| 版本 | **2.19.0**（**世界書補完**：`scanDepth`／`probability`／遞迴掃描；2.18.0 是**回覆格式可以控制了**：標記／引號／括號編輯器＋房間層只蓋模式；2.17.0 是**記憶管理器 v1**：房間層 `memory/*.md`、來源、位置與預算、🧠 記憶分頁；2.16.0 是**每句一檔投影 `rooms/<room>/turns/`**——`chat.jsonl` 仍是唯一真相、可重建；2.15.0 是 **preset 改成註冊進 DSH 的 `agentPresets` 名冊**——DSH 0.2 不再讀 `~/.dsh/.agent-presets/`，只寫那個資料夾的版本會讓酒館對話**開不起來**；2.14.0 是酒館資料夾＝它在 DSH 的工作區，房間的 session 不再落到「未分組」；2.13.0 是店面元素：每間店的 `shop.json` 招牌／店面樣式＋**破框**＋邊框形狀／屋簷／植物／窗／門；街的彩旗；店面吃該酒館 theme 色盤、街道骨架與路面維持 DSH；街頁可捲動。2.8.0 把街搬進插件頁／主面板、房間改 `rooms/<roomId>/` 並自動遷移）。工作樓的資料層／執行器／畫布在 2.7.0。**push 一律要先問使用者** |
 | 測試 | `npm test` **十二套全綠**（`verify` / `test-pngcard` / `test-worldbook` / `test-agent` / `test-preset` / `test-samplers` / `test-render` / **`test-workflow`** / `smoke` / `test-workspace` / `test-registry` / `test-client`）|
 | 架構 | **三個面全部實作完成**：宿主半、瀏覽器半、**Agent 面** |
 | 規範 | 12 條（R1–R13），**每一條都有測試釘住** |
 | 真聊天 | ✅ 打通了；逐字串流、寫回 `.jsonl`、思考列、換角色換卡都實測過 |
 | 安裝 | ✅ `link:` 指回工作區（改工作區＝改插件）。**macOS 這台** |
-| UI | **街**＝`main:tavern-street`（牌坊＋左右店面＋中間路面；街骨架 **DSH 原生配色**、店面吃該酒館 `theme.json`；可捲動）＋插件頁的 `plugins.tab` 分頁；**燈籠**（`sidebar.panellist`，id `tavern-street`）是捷徑。側邊欄**不再接管工作區**。酒館頁五個分區：🏠 大廳／💬 包廂／🎭 卡司／📖 藏書／**⚙️ 設定**；對話頁六個分頁：💬 對話／🖼️ 插圖／⚙️ 房間（含**🎨 外觀 preset**）／**📖 藏書**／**🕸️ 工作樓**／📄 檔案 |
+| UI | **街**＝`main:tavern-street`（牌坊＋左右店面＋中間路面；街骨架 **DSH 原生配色**、店面吃該酒館 `theme.json`；可捲動）＋插件頁的 `plugins.tab` 分頁；**燈籠**（`sidebar.panellist`，id `tavern-street`）是捷徑。側邊欄**不再接管工作區**。酒館頁五個分區：🏠 大廳／💬 包廂／🎭 卡司／📖 藏書／**⚙️ 設定**；對話頁七個分頁：💬 對話／🖼️ 插圖／⚙️ 房間（含**🎨 外觀 preset**）／**📖 藏書**／**🧠 記憶**／**🕸️ 工作樓**／📄 檔案 |
 | 儲存 | **一間房＝一個資料夾**（`rooms/<roomId>/{room.json,chat.jsonl,art/,files/,runs/}`），身分是 `roomId`；`room.json` 有 `host`／`cast`／`sessions`。舊 `chats/<角色>/<roomId>/` 由 `migrateLayout()` 一次性搬過來。設計：`docs/room-layout.md` |
 | **工作樓** | ⏳ **進行中**。2.7.0 有：圖的資料層、執行器（**送訊息真的照圖跑**）、房間頁的「🕸️ 工作樓」畫布（看得到／拖得動／改得了設定）、執行紀錄（`runs/`）、**多人房間**（`room.json` 的 `cast`、一人一則的多說話者氣泡）。還沒做：試跑、run log 檢視、執行高亮、導演與工具節點。設計與分期：**`docs/workflow-plan.md`**（**要動這一塊之前先讀它**）|
 | 酒館 | 一間（使用者自己選的資料夾）|
 | 對話框 | ✅ 模型 chip（顯示名稱 ＋ 思考強度）、選單、全新的房也能選（順手開 session）、等級會收斂。**2.6.43** |
 | op 命名 | ✅ **只有 `room.*`**（`chat.*` 那六個相容 op 在 2.6.46 拆掉了）|
 | 生成參數 | ✅ 溫度／最多 token／**`stop` 序列（有開關）**，房間蓋過酒館。⚠️ **`top_p` 做不到**（DSH 介面沒有它），見 §2.6.48 |
-| 回覆格式 | ✅ **2.6.57 補上「指定」那一半**（`render.json` → 提示詞）。見 §2.6.57——在那之前只有「解碼」 |
+| 回覆格式 | ✅ 指定那一半（2.6.57）＋**編輯器與房間層只蓋模式（2.18.0）**。見 §2.6.57、§2.18.0 |
+| **記憶** | ✅ **2.17.0**：房間層 `rooms/<room>/memory/*.md`、`source` 對得上 `turns/` 的 `seq`、位置三種（預設 `in-chat`）、共用預算、🧠 記憶分頁；零模型 |
 | **DSH 工作區** | ✅ **2.14.0**：`tavern.add`／`session.bind`／`tavern.workspace`（新 op，開房間時補登記）三個時機把**酒館資料夾**登記成工作區（`workspaceController.create`，冪等；舊版 DSH 沒這個服務就跳過）。⚠️ 移除酒館**不刪**工作區，只封存 session |
 | 每房設定 | ✅ **2.6.49 才真的生效**（`session.bind` 以前沒轉送 `room`），見 §2.6.49——這一條含工具權限／這一場的指示／生成參數 |
 | composer | ✅ 附件鈕、**工具權限 chip**、檔案路徑、模型 chip、計量環、送出（2.6.50）|
-| 世界書 | ✅ 位置三個（2.6.59）、房間那一層（2.6.62）、逐書覆寫（2.6.64）、**房間調條目優先序（2.6.71）**、**「✎ 修改」跳到藏書頁（2.6.72）** |
+| 世界書 | ✅ 位置三個（2.6.59）、房間那一層（2.6.62）、逐書覆寫（2.6.64）、**房間調條目優先序（2.6.71）**、**「✎ 修改」跳到藏書頁（2.6.72）**、**跨輪掃描 `scanDepth`／`probability`／遞迴（2.19.0）** |
 
 > **2.8.0–2.11.0 已實作**（P1–P7）：街頁＋插件分頁、移除側邊欄舊街、`rooms/<roomId>/`
 > 佈局與一次性遷移、`room.json` 的 `host`／`sessions`、店面卡、牌坊／左右店面／
 > DSH 骨架、房間內換色 preset、每間店的 `shop.json` 招牌／店面樣式、破框與彩旗、邊框形狀與其他店面元素。設計與理由見
 > `docs/street-storage-plan.md`。還沒做：舊側邊欄對話列的「分支」還沒搬到房間頁。
 > 店面卡（P5）、DSH 配色＋牌坊＋房間換色（P6）與 session 狀態列（P4）都已完成。
+
+### 2.19.0 這一輪（世界書：`scanDepth`／`probability`／遞迴）
+
+照 `docs/worldbook-plan.md` 的順序一次做完前三項（三個都會動 `collectLore()` 的
+輸入形狀）。**預設行為不變**：沒有那三個欄位的書照舊。
+
+- `scanDepth`：每條條目自己掃最近 N 則訊息；歷史來自 `session.deriveMessages()`。
+  沒有 depth ＝只掃這一輪。
+- `probability`：0～100、`useProbability: false` 一律注入、沒有欄位＝100%；
+  骰子順序照 ST（先關鍵字再骰）；亂數來源可注入。
+- 遞迴：`excludeRecursion`／`preventRecursion`／`delayUntilRecursion`，深度 0～5；
+  **預設不開**，只有書裡真的用了旗標才自動 2 層。
+
+**刻意沒做**：`sticky`／`cooldown`／`delay`（要回合狀態側檔）、`depth`（KV 快取代價）。
+
+**四個目標都完成了**（turns 投影 → 記憶管理器 → 回覆格式 → 世界書）。
+
+### 2.18.0 這一輪（回覆格式：編輯器 ＋ 房間層只蓋模式）
+
+使用者：「控制回覆的格式」。
+
+- `render.json` 的三組（`markers`／`quotes`／`parens`）現在有編輯器；以前只能手改 JSON。
+  編輯是**草稿**，按「儲存標記與符號」才整份寫入；本機先擋壞值（不送）。
+- `room.json` 多了 `renderMode`（`''`＝聽酒館的）。**只蓋模式**，標記／引號仍然是
+  整間店的定義。
+- 兩邊都生效：提示詞走 `renderDirectiveFor(cardFile, roomRenderModeOf(binding))`；
+  解析走 `parseConfigFromRender(..., modeOverride)`——選完**立刻**生效，不必等清單重讀。
+
+**還沒做**（目標清單）：世界書 `scanDepth`→`probability`→遞迴。
+
+### 2.17.0 這一輪（記憶管理器 v1）
+
+使用者：「記憶管理器這些」。
+
+房間頁多了 🧠 記憶：一條記憶一個 `.md`（`rooms/<room>/memory/`），
+有 `kind`／`enabled`／`order`／`position`／`source`。**永遠注入**（不像世界書要等
+關鍵字），位置與預算跟世界書同一組；三堆共用一個預算，按 `order` 逐條放，
+放不下就整條跳過。**插件不呼叫模型**——摘要留給外面的 agent 讀 `turns/`、寫 `memory/`。
+
+⚠️ 兩個要記住的接點：
+
+1. `memory.write` 是整份寫入，但宿主半**先讀舊的再合併**，所以「只改開關」
+   送 `{ id, enabled }` 就夠了。拿掉這個合併＝「按一下開關正文就不見」。
+2. `useWorldbook: false` 不再等於「不掛 `agent/pre-step`」：記憶也走那條路。
+   世界書那一段自己看開關。
+
+**還沒做**（目標清單）：回覆格式 UI 補完（標記／引號／括號編輯、房間層覆寫）、
+世界書 `scanDepth`→`probability`→遞迴。
+
+### 2.16.0 這一輪（每句一檔：`turns/` 投影）
+
+使用者：
+
+> 如果需要的話可以直接每句對話變成一個具體的文件
+
+按 📄 檔案 → 「📝 匯出每句一檔」，房間就會多一個 `turns/`：一則訊息一個 `.md`，
+front matter 只有原文就有的東西（`seq`／`who`／`role`／`at`），正文一字不動。
+
+⚠️ **它是投影，不是真相**：`chat.jsonl` 不動，`turns/` 可整包刪掉重建；
+清舊檔時只認我們的檔名，使用者的筆記不動。
+
+**這一輪的決定**（細節 `docs/turns-memory-plan.md`）：
+
+- **不做迷你 DB**：零依賴硬規則、資料要能帶走／手改、索引不該是真相。
+  慢了才做「可丟棄的索引」住 `~/.dsh/cache/`，先量再講。
+- 記憶管理器 v1 的設計已經在同一份文件：一條記憶一個 `.md`、front matter 受控方言、
+  `source` 對得上 `turns/` 的 `seq`、注入吃世界書同一組位置與預算、**插件不呼叫模型**。
+
+**還沒做**（目標清單）：回覆格式 UI 補完、世界書 `scanDepth`→`probability`→遞迴。
+（記憶管理器在 2.17.0 做完了，見上面那一節。）
+
+### 2.15.0 這一輪（酒館模式開不起來的根因：preset 要註冊進名冊）
+
+使用者（2026-11-13）：
+
+> 酒館對話好像有點…佢亦無法啟動。那個酒館模式控制回覆的格式
+
+**根因不是回覆格式，是 preset 根本不存在。** DSH 0.2 把 Agent preset 從
+`~/.dsh/.agent-presets/<id>/` 那個資料夾改成 **`agentPresets` 服務名冊上的一列**
+（bundle patch 宣告、loader 掛載）；舊資料夾**沒有任何程式在讀**。插件一直只寫舊資料夾，
+於是 `session.create({ agentPreset: 'dsh-tavern' })` 找不到 preset ⇒ **開不起來**。
+
+⚠️ 失敗是**安靜**的：舊資料夾存在、內容正確、`preset.ensure` 回 `created`。而回覆格式、
+世界書、角色卡提示詞、每房設定**全部掛在那份 agent 面上**——所以使用者只看到
+「酒館模式好像沒有作用」。
+
+修法（細節看 `CHANGELOG.md` 2.15.0）：
+
+1. `preset.ensure` 有 `agentPresets` 服務就走 **`register()`**；沒有（舊版 DSH）才退回舊資料夾。
+2. 子外掛的 `name` 用 **`file://` 絕對路徑**（`pathToFileURL`）。`register()` 掛載子外掛用的是
+   **它自己的 baseUrl**，相對路徑／套件名會走散（嘉立創模式踩過同一條）。
+3. `preset.status` 同時回報 `via`／`registered`／`broken`；客戶端在 `ok:false` 時**停下來**
+   並說清楚，而不是讓使用者去猜 `Unknown agent preset`。
+4. `verify.mjs` 的「不准碰使用者的預設 preset」放寬成「`.select()`／`.defaultId`／
+   `remote.settings`／`settings.yaml`」——`register()`／`list()` 是必要的。
+
+**要重啟**：宿主半改了。重啟後第一次開房就註冊，既有對話直接恢復。
+
+**還沒驗到的**：真 DSH 重啟之後的實際開房（這一輪是在離線 fake ctx 上驗的）。
+接手的人第一件事是開一間房、送一句，確認 `preset.status.registered === true`。
 
 ### 2.6.72 這一輪（房間那一頁的兩個入口）
 

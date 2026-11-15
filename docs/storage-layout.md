@@ -1,3 +1,7 @@
+> **2.16.0 更新（2026-11-13）**：`rooms/<roomId>/` 底下多了
+> `turns/`（每句一檔，**投影**；`chat.jsonl` 仍是真相）與 `memory/`（記憶條目，
+> 一條一個 `.md`，是使用者／外面的 agent 寫的真相）。見 `docs/turns-memory-plan.md`。
+
 > **2.8.0 更新（2026-11-09）**：房間從 `chats/<角色>/<roomId>/` 改成
 > **`rooms/<roomId>/`**（不再有角色層；房主是 `room.json.host`，成員是 `cast`）；
 > 房間資產的 owner 改成房間 id。本頁下面保留 2.3–2.7 的歷史，**最新形狀**以

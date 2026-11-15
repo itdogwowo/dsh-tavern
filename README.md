@@ -1,4 +1,4 @@
-# 🏮 dsh-tavern — 酒館模式（v2.13）
+# 🏮 dsh-tavern — 酒館模式（v2.19）
 
 > **接手開發的人先讀 [`docs/plan.md`](docs/plan.md)**——狀態、環境、下一步都在那裡。
 > 這一份是給使用者看的。
@@ -169,6 +169,10 @@ rooms/<房間id>/files/照片.png
 
 - **人物卡**：表單編輯 8 個常用欄位，其餘欄位原樣保留；檔案一律寫成 SillyTavern 信封。
 - **世界書**：原始 JSON 編輯器（世界書格式太多種，不做欄位表單才不會吃掉你的欄位）。
+  ⚠️ 觸發欄位照 **SillyTavern 的同名欄位**，設了就生效：`scanDepth`（掃最近幾則
+  訊息，每條自己算）、`probability`／`useProbability`（機率）、
+  `excludeRecursion`／`preventRecursion`／`delayUntilRecursion`（遞迴掃描）。
+  **沒有這些欄位的書行為完全不變**；遞迴預設不開，只有書裡真的用了旗標才自動 2 層。
 - **移除**只把酒館從清單拿掉，**絕不刪除任何檔案**（插圖也一樣）。
 
 ## 舊版留下來的酒館會標成「舊版殘留」
@@ -234,7 +238,17 @@ v1 會自動建立／認養一間「預設酒館」。那筆紀錄到了 v2 還�
 🏠 大廳（店面圖、有誰、房間的門）／💬 包廂（開房、列出房間）／🎭 卡司（人物卡）／
 📖 藏書（世界書）／⚙️ 設定（名稱、圖示、`{{user}}`、店規、生成參數、回覆格式、移除）。
 
-房間是 `main:tavern-chats`：💬 對話／🖼️ 插圖／⚙️ 房間／📖 藏書／🕸️ 工作樓／📄 檔案。
+房間是 `main:tavern-chats`：💬 對話／🖼️ 插圖／⚙️ 房間／📖 藏書／🧠 記憶／🕸️ 工作樓／📄 檔案。
+
+**每句一檔**：📄 檔案 →「📝 匯出每句一檔」會把這一間房的對話攤成
+`rooms/<roomId>/turns/000001.md`、`000002.md`…（front matter 有序號、誰、時間）。
+⚠️ 它是**投影**：`chat.jsonl` 一個字都不動，`turns/` 可以整包刪掉重建。
+設計與「為什麼不引入資料庫」：[docs/turns-memory-plan.md](docs/turns-memory-plan.md)。
+
+**記憶管理器**：房間頁 → 🧠 記憶。一條記憶一個 `.md`（`rooms/<roomId>/memory/`），
+有分類、來源（`3-7, 12`，對得上 `turns/` 的序號）、順序與位置。它**永遠注入**
+（世界書要等關鍵字），三堆共用一個字元預算、放不下就整條跳過。
+⚠️ **插件不呼叫模型**：沒有自動摘要，摘要由使用者或外面的 agent 讀 `turns/`、寫 `memory/`。
 
 **換色**：對話頁的 **⚙️ 房間** 分頁最下面有「🎨 這間酒館的外觀」——
 暖燈／墨藍／森林／紙白／夜紫五個 preset，按一下寫 `<酒館>/theme.json`，套用到這間
@@ -398,9 +412,17 @@ token 與 `style.bubble` 都改不到的（背景圖、材質、動畫、某個�
 
 ⚠️ **改完下一輪對話就生效**（它進的是系統提示，不是設定快取）。
 
+同一頁下面有三組編輯器：**標記**（`marked` 模式要模型照著寫的標籤）、**引號**、
+**括號**。編輯的是草稿，按「儲存標記與符號」才整份寫入；本機先擋壞值
+（標籤名不可以有空白或 `< > /`、引號／括號左右不可以一樣、至少要留一對）。
+
+**每一間房也可以選自己的模式**（⚙️ 房間 →「這一間房的回覆格式」）：
+`''`＝聽酒館的。⚠️ **只蓋模式，不蓋標記／引號／括號**——那些是「這間店怎麼讀訊息」
+的定義，分散到每一間房會讓同一句話在 A 房是台詞、B 房是旁白。
+
 設定住在**你自己的酒館資料夾**裡的 `render.json`（跟 `theme.json` 分開：
 一個管外觀、一個管「怎麼讀訊息」）。**沒有那個檔案也完全正常**——那就是 `plain`。
-想手改標記名（例如把 `<台詞>` 換成 `<dialogue>`）就直接編輯它：
+也可以在設定頁改好、或直接手改它：
 
 ```json
 {
@@ -491,19 +513,26 @@ dsh plugin --profile web add "link:<你 clone 的位置>"
 裝完**重啟 `dsh web`**。之後只改 `lib/client.js` 通常不用重啟（`dsh-client-hmr` 會推
 `rebuilt`）；改到 `lib/` 其他檔案就要重啟。
 
+**「酒館模式」這個 preset 會自動註冊**（第一次開房／送訊息時，`preset.ensure` 向
+DSH 的 `agentPresets` 名冊註冊，id 是 `dsh-tavern`）。DSH 0.2 起 preset 不再放在
+`~/.dsh/.agent-presets/`——那個資料夾**沒有任何程式在讀**，所以「舊資料夾寫成功、
+名冊上沒有」的狀態會讓酒館對話**開不起來**（回覆格式、世界書、角色卡提示詞全部
+掛在那份 agent 面上）。2.15.0 起改成註冊進名冊；升級後務必重啟一次。
+
 ## 開發
 
 ```sh
-npm test          # 八支測試
+npm test          # 十三支測試
 npm run verify    # 只跑安裝前檢查
 ```
 
 | 測試 | 驗什麼 |
 |---|---|
 | `verify.mjs` | manifest／bundle 契約、**三個面各自的最小依賴**、**零執行期依賴**、版本標記 |
-| `test-worldbook.mjs` | 世界書觸發：兩種方言、四種 `selectiveLogic`、整詞、預算、注入保真度 |
+| `test-worldbook.mjs` | 世界書觸發：兩種方言、四種 `selectiveLogic`、整詞、預算、注入保真度、**`scanDepth`／`probability`／遞迴** |
 | `test-agent.mjs` | Agent 面：`{{}}` 陷阱、mtime 熱重載、session 綁定、世界書注入、工具遮罩 |
-| `test-preset.mjs` | 插件自己安裝 preset：`preset.ensure` 建立／**不覆蓋使用者改過的**／`status`／`remove` |
+| `test-preset.mjs` | 插件自己註冊 preset：**名冊上的 `register`（子外掛是 `file://` 絕對路徑）**／冪等／舊目錄退路／`status`／`remove` |
+| `test-memory.mjs` | 記憶的純函式：front matter 往返（冒號／引號／extras 保留）、正規化、預算與三堆共用、`inherit`、房間設定 |
 | `smoke.mjs` | 宿主半：掛載、空酒館街、**新增＝建立結構**、檔案 API、插圖 API、**刪到最後一張不留指向空氣的主圖**、舊版殘留辨識、**跨半 op 契約**、session 對照表、移除不刪檔、**刪除對話**、原子寫入（真的 SIGKILL 一次）、來源圍籬、PNG 卡 |
 | `test-workspace.mjs` | 資料層：結構、設定檔、人物卡（信封／未知欄位／裸卡／壞卡）、世界書、對話、路徑防護、插圖識別（assetId 正規化／magic bytes）、主圖、**卡片與世界書無損往返**、**新建酒館的預設內容**、**對話 ↔ session 對照表** |
 | `test-registry.mjs` | 酒館街：加入／切換／改名／圖示／移除、壞檔容錯、不自動建立、街道卡片 |
@@ -522,8 +551,11 @@ npm run verify    # 只跑安裝前檢查
    同步導入 loader entry，任何一個插件解析失敗整個 `dsh web` 就起不來
    （[DSH discussion #1884](https://github.com/deepseek-ai/deepseek-harness/discussions/1884)）。
    `verify.mjs` 會強制檢查。
-2. **宿主半只依賴 `webServer`**：不碰 `settings`／`agents`／`systemPrompt`。
+2. **宿主半只「注入」`webServer`**：不碰 `settings`／`agents`／`systemPrompt`。
    多依賴一個核心服務，就多一個「啟動時卡住」的理由。
+   少數真的需要的服務一律走 **lazy `ctx.get()`**（`workspaceController`、`sessions`、
+   `agentPresets`、`directoryPicker`），拿不到就安靜跳過／退回舊路徑——
+   **它們不在 `inject` 陣列裡**，所以任何一個慢住都不會拖垮啟動。
 
 ### 三個面、三種風險
 

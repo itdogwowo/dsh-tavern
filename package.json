@@ -1,6 +1,6 @@
 {
   "name": "dsh-tavern",
-  "version": "2.14.0",
+  "version": "2.19.0",
   "description": "酒館模式：一間酒館＝一個你選的資料夾。新增時在裡面建立人物卡／世界書／對話／設定的結構，UI 只讀寫這些檔案",
   "license": "MIT",
   "author": "itdogwowo",
@@ -28,6 +28,7 @@
     "lib/render.js",
     "lib/shop.js",
     "lib/samplers.js",
+    "lib/memory.js",
     "lib/worldbook.js",
     "lib/workflow.js",
     "samples/characters/老闆娘.png",
@@ -39,7 +40,7 @@
   ],
   "scripts": {
     "verify": "node verify.mjs",
-    "test": "node verify.mjs && node test-pngcard.mjs && node test-worldbook.mjs && node test-agent.mjs && node test-preset.mjs && node test-samplers.mjs && node test-render.mjs && node test-workflow.mjs && node smoke.mjs && node test-workspace.mjs && node test-registry.mjs && node test-client.mjs"
+    "test": "node verify.mjs && node test-pngcard.mjs && node test-worldbook.mjs && node test-agent.mjs && node test-preset.mjs && node test-samplers.mjs && node test-render.mjs && node test-memory.mjs && node test-workflow.mjs && node smoke.mjs && node test-workspace.mjs && node test-registry.mjs && node test-client.mjs"
   },
   "keywords": [
     "dsh",
@@ -73,7 +74,7 @@
       ]
     }
   },
-  "comment": "兩個硬規則。(1) 零執行期依賴：DSH 的 loader 啟動時同步導入 loader entry，任何頂層 import 解析失敗整個 dsh web 就起不來，所以宿主半只 import node: 與相對檔案（DSH discussion #1884）；verify.mjs 會強制檢查。(2) 宿主半只依賴 webServer 一個服務：不碰 settings／agent／systemPrompt，因為那些都要在啟動時跟核心服務打交道，任何一個卡住就會讓 DSH 開不起來（macOS 上發生過）。",
+  "comment": "兩個硬規則。(1) 零執行期依賴：DSH 的 loader 啟動時同步導入 loader entry，任何頂層 import 解析失敗整個 dsh web 就起不來，所以宿主半只 import node: 與相對檔案（DSH discussion #1884）；verify.mjs 會強制檢查。(2) 宿主半只「注入」webServer 一個服務：不碰 settings／agent／systemPrompt，因為那些都要在啟動時跟核心服務打交道，任何一個卡住就會讓 DSH 開不起來（macOS 上發生過）。少數必要的服務（workspaceController／sessions／agentPresets／directoryPicker）一律用 lazy ctx.get() 取得，拿不到就跳過——它們不在 inject 陣列裡，不會拖住啟動。",
   "engines": {
     "node": ">=22"
   }

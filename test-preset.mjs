@@ -13,8 +13,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const { PRESET_ID, agentEntryPath, describePreset, ensurePreset, presetDir, removePreset, renderComposition, renderMetadata } =
+const { PRESET_ID, agentEntryPath, describePreset, ensurePreset, presetDir, registerAgentPreset, removePreset, renderComposition, renderMetadata, renderPresetDefinition } =
   await import('./lib/preset.js')
+const { pathToFileURL } = await import('node:url')
 
 /** DSH 對 preset id 的規則（`dsh-agent-presets/lib/index.js:105`）。 */
 const PRESET_ID_RULE = /^[a-z0-9][a-z0-9-]*$/
@@ -62,6 +63,94 @@ const PRESET_ID_RULE = /^[a-z0-9][a-z0-9-]*$/
   assert.ok(meta.includes('order: 900'), 'order 讓它在模式選單墊底')
 
   console.log('2. 產生的內容 OK — 沒有 persona、沒有工具、有標記、YAML 跳脫正確')
+}
+
+/* ---------------------- 執行期註冊（DSH 0.2 的正路） --------------------- */
+
+{
+  // ⚠️ 這一組守的是「酒館模式開不起來」那個事故的形狀：
+  //    DSH 0.2 起 preset 只認 `agentPresets` 服務的名冊，舊目錄沒人讀。
+  //    所以這裡驗的是「真的呼叫了 register、而且子外掛是 file:// 絕對路徑」。
+  const entry = '/somewhere/lib/agent.js'
+  const calls = []
+  const live = {
+    list: async () => [],
+    register: async (definition) => {
+      calls.push(definition)
+      return () => {}
+    },
+  }
+  const created = await registerAgentPreset({ agentPresets: live, entry, config: { user: '阿明' } })
+  assert.equal(created.ok, true, '註冊要成功：' + created.reason)
+  assert.equal(created.via, 'registry', '要走的是名冊那一條')
+  assert.equal(created.action, 'created')
+  assert.equal(calls.length, 1, '要真的呼叫 register 一次')
+
+  const definition = calls[0]
+  assert.equal(definition.id, PRESET_ID, 'id 要與 session 指名的相同')
+  assert.equal(definition.order, 900, 'order 讓它在模式選單墊底')
+  assert.equal(definition.name, '酒館模式')
+  assert.equal(/dsh-persona/.test(JSON.stringify(definition)), false, '不可以掛 dsh-persona')
+  assert.equal(Array.isArray(definition.plugins) && definition.plugins.length, 1, '只掛一列 agent 面')
+  assert.equal(definition.plugins[0].id, 'tavern-agent')
+  // ⚠️ 一定要是 file:// 絕對路徑：register 掛載子外掛時用的是它自己的 baseUrl，
+  //    相對路徑／套件名會走散，而失敗是安靜的（preset 在名冊上、標成 broken）。
+  assert.equal(definition.plugins[0].name, pathToFileURL(entry).href, '子外掛要用 file:// URL')
+  assert.equal(definition.plugins[0].config.user, '阿明', 'config 要原樣傳給 agent 面')
+
+  // 名冊上已經有 ⇒ 不要再註冊（register 對同一個 id 會丟錯，而那不是失敗）。
+  let registeredAgain = 0
+  const already = await registerAgentPreset({
+    agentPresets: {
+      list: async () => [{ id: PRESET_ID }],
+      register: async () => {
+        registeredAgain += 1
+      },
+    },
+    entry,
+  })
+  assert.equal(already.ok, true, '已經在名冊上也是成功')
+  assert.equal(already.action, 'unchanged')
+  assert.equal(registeredAgain, 0, '不要重複註冊')
+
+  // 沒有這個服務 ⇒ 明確回報（呼叫端要退回舊目錄那一條），不要假裝成功。
+  const absent = await registerAgentPreset({ entry })
+  assert.equal(absent.ok, false)
+  assert.equal(absent.via, 'none', '沒有服務時要講出來')
+  assert.equal(absent.reason, 'no-service')
+
+  // 註冊失敗 ⇒ ok:false 並帶著原因（舊目錄那一條不會被當成退路）。
+  const failed = await registerAgentPreset({
+    agentPresets: {
+      list: async () => [],
+      register: async () => {
+        throw new Error('agent preset mount failed: boom')
+      },
+    },
+    entry,
+  })
+  assert.equal(failed.ok, false, '註冊失敗不可以回成功')
+  assert.match(failed.reason, /boom/, '原因要傳出來')
+
+  // 「重複」不算失敗：兩個呼叫同時註冊時，第二個會拿到 Duplicate——
+  // 名冊上已經有了，對使用者來說就是成功（不要因此擋住開房）。
+  const raced = await registerAgentPreset({
+    agentPresets: {
+      list: async () => [],
+      register: async () => {
+        throw new Error('Duplicate agent preset: dsh-tavern')
+      },
+    },
+    entry,
+  })
+  assert.equal(raced.ok, true, 'Duplicate 要當成「已經在了」')
+  assert.equal(raced.action, 'unchanged')
+
+  // 定義本身也要獨立可驗（不經過服務）。
+  const plain = renderPresetDefinition('/x/lib/agent.js', {})
+  assert.equal(plain.plugins[0].name.startsWith('file://'), true, '沒有 config 時也要是 file://')
+
+  console.log('2b. 執行期註冊 OK — register 真的被叫到、子外掛是 file://、重複與失敗都說得出來')
 }
 
 /* ---------------------------- 安裝／更新／不覆蓋 -------------------------- */
