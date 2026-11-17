@@ -3003,6 +3003,380 @@ function spyRpc(seen, extra) {
   console.log('4x. 房間記憶 UI OK — 清單／設定／逐條開關只送 id＋enabled／二段刪除／新增編輯器／來源鏡射')
 }
 
+/* --------- 房間的「🔍 搜尋」（2.20）--------- */
+
+{
+  /**
+   * 跨房搜尋的 UI 只做三件事：送對參數、畫出 seq 與 snippet、把「跳轉」交給對話頁。
+   *
+   * ⚠️ 真正的搜尋邏輯在宿主半（`lib/search.js`，`test-search.mjs` 釘住）；
+   * 這裡驗的是**接線**——特別是「`seq` 要對得上 `turns/`」與「跨房跳轉不是這一頁
+   * 的責任」（它只呼叫 `props.onOpen`，換房與捲動由對話頁處理）。
+   */
+  const { RoomSearchPane } = exportsObject.__components
+  assert.ok(RoomSearchPane !== undefined, '要匯出 RoomSearchPane（測試出口）')
+  assert.ok(
+    exportsObject.__chatTabs.some((tab) => tab.key === 'search' && String(tab.label).includes('搜尋')),
+    '對話頁要有「🔍 搜尋」分頁',
+  )
+
+  const calls = []
+  const hits = [
+    {
+      character: '老闆娘',
+      room: 'r1',
+      roomName: '雨夜',
+      seq: 3,
+      who: '學徒',
+      role: 'assistant',
+      at: '',
+      snippet: '…他提起阿蘅的事…',
+      text: '他提起阿蘅的事。',
+    },
+    {
+      character: '老闆娘',
+      room: 'r1',
+      roomName: '雨夜',
+      seq: 7,
+      who: '老闆娘',
+      role: 'assistant',
+      at: '',
+      snippet: '…阿蘅沒有來…',
+      text: '阿蘅沒有來。',
+    },
+  ]
+  const result = {
+    query: '阿蘅',
+    scope: 'room',
+    mode: 'scan',
+    indexFrom: '',
+    hits,
+    total: 2,
+    rooms: 1,
+    truncated: false,
+    tookMs: 5,
+  }
+  const opened = []
+  const fakeRpc = (op, args) => {
+    calls.push({ op, args })
+    if (op === 'search.query') return Promise.resolve({ ...result, scope: args.scope })
+    if (op === 'search.index') {
+      return Promise.resolve({ docs: 9, grams: 20, bytes: 2048, rooms: 2, builtAt: 'x', path: 'p', ms: 7 })
+    }
+    return Promise.resolve({})
+  }
+  const selected = { character: '老闆娘', room: 'r1', name: '雨夜' }
+  const props = {
+    rpc: fakeRpc,
+    selected,
+    tavernId: 't1',
+    onOpen: (hit) => opened.push(hit),
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  reactImpl.resetHooks()
+  let tree = renderComponent(RoomSearchPane, props)
+  let text = flatten(tree)
+  assert.ok(text.includes('在這一間房或整間酒館找對話'), '要說清楚這一頁在做什麼')
+  assert.ok(text.includes('這一間房') && text.includes('整間酒館'), '要有範圍切換')
+  assert.ok(text.includes('建立索引'), '要有選用的索引按鈕')
+
+  // ① 輸入 → 按搜尋：RPC 參數要對（房間 id、查詢、範圍、酒館 id）。
+  const input = collect(tree, (el) => el.type === 'input' && el.props['aria-label'] === '搜尋對話')[0]
+  assert.ok(input !== undefined, '要有搜尋輸入框')
+  input.props.onChange({ target: { value: '阿蘅' } })
+  tree = renderComponent(RoomSearchPane, props)
+  const searchBtn = collect(tree, (el) => el.type === 'button' && flatten(el).trim() === '搜尋')[0]
+  assert.ok(searchBtn !== undefined, '要有搜尋按鈕')
+  searchBtn.props.onClick()
+  await tick()
+  tree = renderComponent(RoomSearchPane, props)
+  text = flatten(tree)
+  const queryCall = calls.find((one) => one.op === 'search.query')
+  assert.ok(queryCall !== undefined, '要送 search.query')
+  assert.deepEqual(
+    {
+      id: queryCall.args.id,
+      character: queryCall.args.character,
+      room: queryCall.args.room,
+      query: queryCall.args.query,
+      scope: queryCall.args.scope,
+    },
+    { id: 't1', character: '老闆娘', room: 'r1', query: '阿蘅', scope: 'room' },
+    '要帶酒館 id、房間 id、查詢字串與範圍',
+  )
+
+  // ② 結果：模式、命中數、seq（對得上 turns/）、snippet。
+  assert.ok(text.includes('模式：掃描'), '要顯示用了掃描還是索引：' + text.slice(0, 200))
+  assert.ok(text.includes('命中 2 則'), '要顯示命中數')
+  assert.ok(text.includes('第 3 句') && text.includes('第 7 句'), '要顯示 seq（對得上 turns/ 的檔名）')
+  assert.ok(text.includes('他提起阿蘅的事'), '要顯示 snippet')
+
+  // ③ 點結果：這一頁只呼叫 `onOpen`（換房與捲動是對話頁的責任）。
+  const row = collect(tree, (el) => el.props.className === 'dsh-tv-listItem')[0]
+  assert.ok(row !== undefined, '結果要是可點的列')
+  row.props.onClick()
+  assert.equal(opened.length, 1, '點結果要呼叫 onOpen')
+  assert.equal(opened[0].seq, 3, '要帶那一則的 seq（給對話頁跳轉用）')
+
+  // ④ 換範圍：清掉舊結果（避免看起來像「已經用新範圍搜好了」）。
+  tree = renderComponent(RoomSearchPane, props)
+  const tavernBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('整間酒館'))[0]
+  assert.ok(tavernBtn !== undefined, '要有「整間酒館」')
+  tavernBtn.props.onClick()
+  tree = renderComponent(RoomSearchPane, props)
+  assert.equal(flatten(tree).includes('第 3 句'), false, '換範圍要清掉舊結果')
+  calls.length = 0
+  const searchBtn2 = collect(tree, (el) => el.type === 'button' && flatten(el).trim() === '搜尋')[0]
+  searchBtn2.props.onClick()
+  await tick()
+  const call2 = calls.find((one) => one.op === 'search.query')
+  assert.ok(call2 !== undefined, '換範圍之後要能再搜')
+  assert.equal(call2.args.scope, 'tavern', '範圍要跟著切換')
+
+  // ⑤ 建立索引：送 `search.index`，回來要回報大小（索引是快取，不是真相）。
+  tree = renderComponent(RoomSearchPane, props)
+  const indexBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('建立索引'))[0]
+  assert.ok(indexBtn !== undefined, '要有「⚡ 建立索引」')
+  indexBtn.props.onClick()
+  await tick()
+  assert.ok(
+    calls.some((one) => one.op === 'search.index'),
+    '要送 search.index',
+  )
+  tree = renderComponent(RoomSearchPane, props)
+  assert.ok(flatten(tree).includes('索引：9 則'), '建好之後要回報索引大小')
+
+  // ⑥ 空查詢不送 RPC，但要看得見原因（安靜不送＝使用者以為壞了）。
+  calls.length = 0
+  const input2 = collect(renderComponent(RoomSearchPane, props), (el) => el.type === 'input')[0]
+  input2.props.onChange({ target: { value: '   ' } })
+  tree = renderComponent(RoomSearchPane, props)
+  const searchBtn3 = collect(tree, (el) => el.type === 'button' && flatten(el).trim() === '搜尋')[0]
+  searchBtn3.props.onClick()
+  await tick()
+  tree = renderComponent(RoomSearchPane, props)
+  assert.deepEqual(calls, [], '空查詢不該送 RPC（也不該清掉上一次結果）')
+  assert.ok(flatten(tree).includes('請輸入搜尋字串'), '要說為什麼沒送')
+
+  reactImpl.resetHooks()
+  console.log('4y. 房間搜尋 UI OK — 範圍切換／RPC 參數／seq 與 snippet／點結果跳轉／建索引／空查詢')
+}
+
+/* --------- 房間的「🔎 向量」與酒館層「向量引擎」（2.24：層級拆開）--------- */
+
+{
+  /**
+   * 房間分頁只做「這一間房的索引」：狀態、建立、清除。
+   * 引擎／來源／神經引擎下載全部搬到 ⚙️ 設定的「向量引擎」（下一個區塊）。
+   */
+  const { RoomVectorPane } = exportsObject.__components
+  assert.ok(RoomVectorPane !== undefined, '要匯出 RoomVectorPane（測試出口）')
+
+  const calls = []
+  const config = {
+    enabled: true,
+    provider: { engine: 'local', baseUrl: '', model: '', apiKey: '', apiKeySet: false },
+    retrieval: { queryMessages: 2, topK: 3, minScore: 0.25, retain: 5, template: '' },
+    chunk: { chars: 400 },
+  }
+  let status = { model: 'builtin-hash-v1', chunks: 3, dim: 1024, bytes: 12288, builtAt: 'x', stale: false }
+  const fakeRpc = (op, args) => {
+    calls.push({ op, args })
+    if (op === 'vector.read') return Promise.resolve({ config: JSON.parse(JSON.stringify(config)), status: { ...status } })
+    if (op === 'vector.build') {
+      status = { ...status, chunks: 3, dim: 1024, bytes: 12288, stale: false }
+      return Promise.resolve({ embedded: 3, reused: 0, chunks: 3, dim: 1024, bytes: 12288, ms: 5, status: { ...status } })
+    }
+    if (op === 'vector.purge') {
+      status = { ...status, chunks: 0, dim: 0, bytes: 0, builtAt: '', stale: false }
+      return Promise.resolve({ removed: true, status: { ...status } })
+    }
+    return Promise.resolve({})
+  }
+  const selected = { character: '老闆娘', room: 'r1', name: '雨夜' }
+  const props = { rpc: fakeRpc, selected, tavernId: 't1' }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  reactImpl.resetHooks()
+  renderComponent(RoomVectorPane, props)
+  await exportsObject.__loadRoomVector()
+  let tree = renderComponent(RoomVectorPane, props)
+  let text = flatten(tree)
+  assert.ok(text.includes('這裡是**這一間房的索引**') || text.includes('這一間房的索引'), '要說清楚這一頁只管這間房的索引：' + text.slice(0, 180))
+  assert.ok(text.includes('⚙️ 設定'), '要指向引擎設定的位置')
+  assert.ok(text.includes('內建（builtin-hash-v1'), '要看得到這間酒館目前用的引擎：' + text.slice(0, 200))
+  assert.equal(
+    collect(tree, (el) => el.type === 'select' && el.props['aria-label'] === '引擎').length,
+    0,
+    '⚠️ 房間分頁不該再有引擎選單（那是酒館層）',
+  )
+  assert.equal(
+    collect(tree, (el) => el.type === 'input' && el.props['aria-label'] === 'embedding 來源（OpenAI 相容）').length,
+    0,
+    '⚠️ 房間分頁不該再有來源欄位',
+  )
+  assert.ok(text.includes('索引：3 塊 / 1024 維'), '要顯示這一間房的索引狀態：' + text.slice(0, 200))
+
+  calls.length = 0
+  const buildBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('建立／更新向量'))[0]
+  assert.ok(buildBtn !== undefined, '要有建立按鈕')
+  buildBtn.props.onClick()
+  await tick()
+  const buildCall = calls.find((one) => one.op === 'vector.build')
+  assert.ok(buildCall !== undefined, '要送 vector.build')
+  assert.equal(buildCall.args.character, '老闆娘')
+  assert.equal(buildCall.args.room, 'r1')
+
+  calls.length = 0
+  tree = renderComponent(RoomVectorPane, props)
+  let purgeBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('清除向量'))[0]
+  purgeBtn.props.onClick()
+  tree = renderComponent(RoomVectorPane, props)
+  assert.equal(calls.some((one) => one.op === 'vector.purge'), false, '第一次按不可以清')
+  assert.ok(flatten(tree).includes('確定清除？'))
+  purgeBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('確定清除？'))[0]
+  purgeBtn.props.onClick()
+  await tick()
+  assert.ok(calls.some((one) => one.op === 'vector.purge'), '第二次要真的送 vector.purge')
+
+  reactImpl.resetHooks()
+  console.log('4z. 房間向量 UI OK — 只有索引（狀態／建立／二段清除），引擎設定指向 ⚙️ 設定')
+}
+
+{
+  /**
+   * ⚙️ 設定的「向量引擎」：酒館層設定（所有房間共用）＋ 全 DSH 共用的神經引擎。
+   * 這一塊才看得到引擎選單／來源欄位／下載／啟動。
+   */
+  const { RoomVectorPane } = exportsObject.__components
+  const calls = []
+  let config = {
+    enabled: false,
+    provider: { engine: 'local', baseUrl: '', model: '', apiKey: '', apiKeySet: false },
+    retrieval: { queryMessages: 2, topK: 3, minScore: 0.25, retain: 5, template: '' },
+    chunk: { chars: 400 },
+  }
+  let neural = {
+    supported: true,
+    platform: 'macos-arm64',
+    runtime: { installed: false, bytes: 0 },
+    model: { installed: false, bytes: 0, name: 'bge-small-zh-v1.5-q8_0.gguf' },
+    ready: false,
+    server: { running: false, port: 0, url: '' },
+    download: { phase: 'idle', step: '', received: 0, total: 0, error: '' },
+    dir: '/tmp/neural',
+    totalBytes: 0,
+  }
+  const fakeRpc = (op, args) => {
+    calls.push({ op, args })
+    if (op === 'vector.config') return Promise.resolve({ config: JSON.parse(JSON.stringify(config)), neural: JSON.parse(JSON.stringify(neural)) })
+    if (op === 'vector.write') {
+      const patch = args.patch ?? {}
+      if (patch.enabled !== undefined) config.enabled = patch.enabled === true
+      if (patch.provider) {
+        if (patch.provider.engine) config.provider.engine = patch.provider.engine
+        if (patch.provider.baseUrl !== undefined) config.provider.baseUrl = patch.provider.baseUrl
+        if (patch.provider.model !== undefined) config.provider.model = patch.provider.model
+        if (typeof patch.provider.apiKey === 'string' && patch.provider.apiKey !== '') config.provider.apiKeySet = true
+        if (patch.provider.clear === true) config.provider.apiKeySet = false
+      }
+      if (patch.retrieval) config.retrieval = { ...config.retrieval, ...patch.retrieval }
+      return Promise.resolve({ config: { ...config, provider: { ...config.provider, apiKey: '' } } })
+    }
+    if (op === 'vector.test') return Promise.resolve({ engine: config.provider.engine, model: config.provider.engine === 'local' ? 'builtin-hash-v1' : 'test-embed', dim: 1024, ms: 3 })
+    if (op === 'neural.status') return Promise.resolve(JSON.parse(JSON.stringify(neural)))
+    if (op === 'neural.download') {
+      neural = { ...neural, ready: true, runtime: { installed: true, bytes: 1024 }, model: { installed: true, bytes: 1024, name: 'bge-small-zh-v1.5-q8_0.gguf' } }
+      return Promise.resolve({ started: true, status: JSON.parse(JSON.stringify(neural)) })
+    }
+    if (op === 'neural.start') {
+      neural = { ...neural, server: { running: true, port: 54321, url: 'http://127.0.0.1:54321/v1' } }
+      return Promise.resolve({ url: neural.server.url, port: 54321, started: true, status: JSON.parse(JSON.stringify(neural)) })
+    }
+    if (op === 'neural.stop') {
+      neural = { ...neural, server: { running: false, port: 0, url: '' } }
+      return Promise.resolve({ stopped: true, status: JSON.parse(JSON.stringify(neural)) })
+    }
+    return Promise.resolve({})
+  }
+  const props = { mode: 'engine', rpc: fakeRpc, selected: null, tavernId: 't1' }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  reactImpl.resetHooks()
+  renderComponent(RoomVectorPane, props)
+  await exportsObject.__loadVectorEngine()
+  let tree = renderComponent(RoomVectorPane, props)
+  let text = flatten(tree)
+  assert.ok(text.includes('這間酒館的所有房間共用'), '要寫清楚設定是酒館層（全房共用）：' + text.slice(0, 220))
+  const engineSelect = collect(tree, (el) => el.type === 'select' && el.props['aria-label'] === '引擎')[0]
+  assert.ok(engineSelect !== undefined, '要有引擎選單')
+  assert.equal(engineSelect.props.value, 'local', '預設內建')
+  assert.equal(
+    collect(tree, (el) => el.type === 'button' && flatten(el).includes('建立／更新向量')).length,
+    0,
+    '⚠️ 酒館層不該有「建立索引」（那是房間的事）',
+  )
+
+  // ① 啟用＋選神經：出現下載／啟動（全 DSH 共用）
+  const enabledBox = collect(tree, (el) => el.type === 'input' && el.props['aria-label'] === '啟用向量檢索')[0]
+  enabledBox.props.onChange({ target: { checked: true } })
+  tree = renderComponent(RoomVectorPane, props)
+  const engineNow = collect(tree, (el) => el.type === 'select' && el.props['aria-label'] === '引擎')[0]
+  engineNow.props.onChange({ target: { value: 'neural' } })
+  tree = renderComponent(RoomVectorPane, props)
+  text = flatten(tree)
+  assert.ok(text.includes('全 DSH 共用'), '神經引擎要標明全 DSH 共用：' + text.slice(0, 260))
+  assert.ok(text.includes('下載神經引擎'), '要有下載按鈕')
+  calls.length = 0
+  const downloadBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('下載神經引擎'))[0]
+  downloadBtn.props.onClick()
+  await tick()
+  assert.ok(calls.some((one) => one.op === 'neural.download'), '下載要送 neural.download（含 confirm）')
+  const downloadCall = calls.find((one) => one.op === 'neural.download')
+  assert.equal(downloadCall.args.confirm, true, '下載要明確 confirm')
+  tree = renderComponent(RoomVectorPane, props)
+  const startBtn = collect(tree, (el) => el.type === 'button' && flatten(el).trim() === '啟動')[0]
+  assert.ok(startBtn !== undefined, '下載後要有啟動')
+  startBtn.props.onClick()
+  await tick()
+  assert.ok(calls.some((one) => one.op === 'neural.start'), '要送 neural.start')
+  tree = renderComponent(RoomVectorPane, props)
+  assert.ok(flatten(tree).includes('執行中'), '啟動後顯示執行中')
+
+  // ② 儲存：patch 只有 engine（內建不送外部欄位）；切外部才出現來源欄位。
+  calls.length = 0
+  const saveBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('儲存向量設定'))[0]
+  saveBtn.props.onClick()
+  await tick()
+  const writeCall = calls.find((one) => one.op === 'vector.write')
+  assert.ok(writeCall !== undefined, '要送 vector.write')
+  assert.deepEqual(writeCall.args.patch.provider, { engine: 'neural' }, '神經引擎不送外部欄位')
+
+  tree = renderComponent(RoomVectorPane, props)
+  const engineForOpenai = collect(tree, (el) => el.type === 'select' && el.props['aria-label'] === '引擎')[0]
+  engineForOpenai.props.onChange({ target: { value: 'openai' } })
+  tree = renderComponent(RoomVectorPane, props)
+  const baseUrlInput = collect(tree, (el) => el.type === 'input' && el.props['aria-label'] === 'embedding 來源（OpenAI 相容）')[0]
+  assert.ok(baseUrlInput !== undefined, '切外部引擎要出現來源欄位')
+  baseUrlInput.props.onChange({ target: { value: 'http://localhost:11434/v1' } })
+  tree = renderComponent(RoomVectorPane, props)
+  const modelInput = collect(tree, (el) => el.type === 'input' && el.props['aria-label'] === 'embedding 模型')[0]
+  modelInput.props.onChange({ target: { value: 'nomic-embed-text' } })
+  tree = renderComponent(RoomVectorPane, props)
+  calls.length = 0
+  const saveBtn2 = collect(tree, (el) => el.type === 'button' && flatten(el).includes('儲存向量設定'))[0]
+  saveBtn2.props.onClick()
+  await tick()
+  const writeCall2 = calls.find((one) => one.op === 'vector.write')
+  assert.equal(writeCall2.args.patch.provider.engine, 'openai')
+  assert.equal(writeCall2.args.patch.provider.baseUrl, 'http://localhost:11434/v1')
+  assert.equal(writeCall2.args.patch.provider.model, 'nomic-embed-text')
+
+  reactImpl.resetHooks()
+  console.log('4z2. 酒館層向量引擎 UI OK — 設定全房共用、神經引擎全 DSH 共用（下載需 confirm）、外部引擎欄位')
+}
+
 /* --------- 回覆格式的編輯器與房間層覆寫（2.18）--------- */
 
 {
@@ -5364,8 +5738,8 @@ function spyRpc(seen, extra) {
     )
     assert.deepEqual(
       tabs.map((one) => one.props.children),
-      ['💬 對話', '🖼️ 插圖', '⚙️ 房間', '📖 藏書', '🧠 記憶', '🕸️ 工作樓', '📄 檔案'],
-      '對話頁要有七個分頁（跟分區列同一組樣式）——📖 藏書、🧠 記憶、🕸️ 工作樓 都是這一間房自己的',
+      ['💬 對話', '🖼️ 插圖', '⚙️ 房間', '📖 藏書', '🧠 記憶', '🔎 向量', '🔍 搜尋', '🕸️ 工作樓', '📄 檔案'],
+      '對話頁要有九個分頁（跟分區列同一組樣式）——📖 藏書、🧠 記憶、🔎 向量、🔍 搜尋、🕸️ 工作樓 都是這一間房自己的',
     )
     assert.match(tabs[0].props.className, /dsh-tv-zoneOn/, '預設要停在「對話」')
 

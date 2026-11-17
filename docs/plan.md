@@ -31,14 +31,14 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 
 | | |
 |---|---|
-| 版本 | **2.19.1**（整合 `origin/main` 的 **2.14.1**：模型選單可以捲了；preset 沿用 2.15.0 的 `agentPresets` 名冊註冊。2.19.0 是**世界書補完**：`scanDepth`／`probability`／遞迴掃描；2.18.0 是**回覆格式可以控制了**：標記／引號／括號編輯器＋房間層只蓋模式；2.17.0 是**記憶管理器 v1**：房間層 `memory/*.md`、來源、位置與預算、🧠 記憶分頁；2.16.0 是**每句一檔投影 `rooms/<room>/turns/`**；2.15.0 是 **preset 改成註冊進 DSH 的 `agentPresets` 名冊**。2.14.0 是酒館資料夾＝DSH 工作區。**push 一律要先問使用者** |
-| 測試 | `npm test` **十三套全綠**（`verify` / `test-pngcard` / `test-worldbook` / `test-agent` / `test-preset` / `test-samplers` / `test-render` / **`test-memory`** / **`test-workflow`** / `smoke` / `test-workspace` / `test-registry` / `test-client`）|
+| 版本 | **2.24.0**（**向量設定層級歸位**：引擎／來源／神經下載搬到 ⚙️ 設定（酒館層），房間分頁只留索引）。2.23.0（**神經引擎改為「按才下載」**：`lib/neural.js` 下載 llama.cpp runtime＋bge-small-zh 到 `~/.dsh/cache`（不進插件包）、本機 `/v1/embeddings`；內建引擎仍是預設）。2.22.0（**向量引擎改成內建**：`builtin-hash-v1` 字元 n-gram 特徵哈希、純 JS、零依賴、免安裝／免 API；外部 OpenAI 相容仍是選項。移除 2.21.1 的 companion 插件——使用者要求單一插件自己具備）。2.21.0（**向量記憶**：`lib/vector.js`＋🔎 向量分頁；embedding 外接（OpenAI 相容）、索引只是 cache、agent 在 `pre-step` 注入檢索片段；設計見 `docs/vector-memory-plan.md`）。2.20.0（**跨房搜尋**：`lib/search.js`＋🔍 搜尋分頁；掃描優先、bigram 索引只住快取（實測見 `docs/storage-benchmark.md`、設計見 `docs/search-plan.md`）。2.19.1（整合 `origin/main` 的 **2.14.1**：模型選單可以捲了；preset 沿用 2.15.0 的 `agentPresets` 名冊註冊。2.19.0 是**世界書補完**：`scanDepth`／`probability`／遞迴掃描；2.18.0 是**回覆格式可以控制了**：標記／引號／括號編輯器＋房間層只蓋模式；2.17.0 是**記憶管理器 v1**：房間層 `memory/*.md`、來源、位置與預算、🧠 記憶分頁；2.16.0 是**每句一檔投影 `rooms/<room>/turns/`**；2.15.0 是 **preset 改成註冊進 DSH 的 `agentPresets` 名冊**。2.14.0 是酒館資料夾＝DSH 工作區。**push 一律要先問使用者** |
+| 測試 | `npm test` **十六套全綠**（`verify` / `test-pngcard` / `test-worldbook` / `test-agent` / `test-preset` / `test-samplers` / `test-render` / **`test-memory`** / **`test-search`** / **`test-vector`** / **`test-neural`** / **`test-workflow`** / `smoke` / `test-workspace` / `test-registry` / `test-client`）|
 | 架構 | **三個面全部實作完成**：宿主半、瀏覽器半、**Agent 面** |
 | 規範 | 12 條（R1–R13），**每一條都有測試釘住** |
 | 真聊天 | ✅ 打通了；逐字串流、寫回 `.jsonl`、思考列、換角色換卡都實測過 |
 | 安裝 | ✅ `link:` 指回工作區（改工作區＝改插件）。**macOS 這台** |
 | UI | **街**＝`main:tavern-street`（牌坊＋左右店面＋中間路面；街骨架 **DSH 原生配色**、店面吃該酒館 `theme.json`；可捲動）＋插件頁的 `plugins.tab` 分頁；**燈籠**（`sidebar.panellist`，id `tavern-street`）是捷徑。側邊欄**不再接管工作區**。酒館頁五個分區：🏠 大廳／💬 包廂／🎭 卡司／📖 藏書／**⚙️ 設定**；對話頁七個分頁：💬 對話／🖼️ 插圖／⚙️ 房間（含**🎨 外觀 preset**）／**📖 藏書**／**🧠 記憶**／**🕸️ 工作樓**／📄 檔案 |
-| 儲存 | **一間房＝一個資料夾**（`rooms/<roomId>/{room.json,chat.jsonl,art/,files/,runs/}`），身分是 `roomId`；`room.json` 有 `host`／`cast`／`sessions`。舊 `chats/<角色>/<roomId>/` 由 `migrateLayout()` 一次性搬過來。設計：`docs/room-layout.md` |
+| 儲存 | **一間房＝一個資料夾**（`rooms/<roomId>/{room.json,chat.jsonl,art/,files/,runs/}`），身分是 `roomId`；`room.json` 有 `host`／`cast`／`sessions`。舊 `chats/<角色>/<roomId>/` 由 `migrateLayout()` 一次性搬過來。設計：`docs/room-layout.md`；資料庫／向量決策的實測：`docs/storage-benchmark.md` |
 | **工作樓** | ⏳ **進行中**。2.7.0 有：圖的資料層、執行器（**送訊息真的照圖跑**）、房間頁的「🕸️ 工作樓」畫布（看得到／拖得動／改得了設定）、執行紀錄（`runs/`）、**多人房間**（`room.json` 的 `cast`、一人一則的多說話者氣泡）。還沒做：試跑、run log 檢視、執行高亮、導演與工具節點。設計與分期：**`docs/workflow-plan.md`**（**要動這一塊之前先讀它**）|
 | 酒館 | 一間（使用者自己選的資料夾）|
 | 對話框 | ✅ 模型 chip（顯示名稱 ＋ 思考強度）、選單、全新的房也能選（順手開 session）、等級會收斂。**2.6.43** |
@@ -46,6 +46,8 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 | 生成參數 | ✅ 溫度／最多 token／**`stop` 序列（有開關）**，房間蓋過酒館。⚠️ **`top_p` 做不到**（DSH 介面沒有它），見 §2.6.48 |
 | 回覆格式 | ✅ 指定那一半（2.6.57）＋**編輯器與房間層只蓋模式（2.18.0）**。見 §2.6.57、§2.18.0 |
 | **記憶** | ✅ **2.17.0**：房間層 `rooms/<room>/memory/*.md`、`source` 對得上 `turns/` 的 `seq`、位置三種（預設 `in-chat`）、共用預算、🧠 記憶分頁；零模型 |
+| **搜尋** | ✅ **2.20.0**：🔍 搜尋分頁（這一間房／整間酒館）、命中列顯示 `seq` 與 snippet、點一下跳到那一則；索引只是 `~/.dsh/cache/dsh-tavern/<酒館>/search/bigram.json`（選用、可丟、過期退回掃描）。**沒有資料庫**。設計：`docs/search-plan.md` |
+| **向量記憶** | ✅ **2.21.0／2.22.0／2.23.0**（選用）：🔎 向量分頁；**預設內建引擎**（字元 n-gram 特徵哈希、純 JS、零依賴、免安裝／免 API）；**神經引擎按才下載**（llama.cpp＋bge-small-zh 到 cache，插件不帶權重）；外部 OpenAI 相容也是選項；對話切 400 字塊、增量建索引（hash 沒變不重算）；agent 在 `agent/pre-step` 用最近幾則檢索後注入（失敗安靜跳過）。索引＝`~/.dsh/cache` 的 manifest＋Float32 檔（**不是資料庫**）。官方做法與設計：`docs/vector-memory-plan.md` |
 | **DSH 工作區** | ✅ **2.14.0**：`tavern.add`／`session.bind`／`tavern.workspace`（新 op，開房間時補登記）三個時機把**酒館資料夾**登記成工作區（`workspaceController.create`，冪等；舊版 DSH 沒這個服務就跳過）。⚠️ 移除酒館**不刪**工作區，只封存 session |
 | **preset** | ⚠️ **2.14.1 改路線**：新版 DSH 的 preset 只認**執行中的 `agentPresets` registry**（`~/.dsh/.agent-presets/` 那份檔案不再被掃，症狀是 `Unknown agent preset: dsh-tavern`）。`preset.ensure` 先 `register()`（冪等、只註冊自己那一個 id）再照舊寫檔案（舊版 DSH 還需要它）。`verify.mjs` 仍禁止動 `select`／`defaultId` |
 | 每房設定 | ✅ **2.6.49 才真的生效**（`session.bind` 以前沒轉送 `room`），見 §2.6.49——這一條含工具權限／這一場的指示／生成參數 |
@@ -1439,6 +1441,10 @@ client 的元件樣式        只准寫 var(--dsh-tv-*)，不准有 hex（測試
 | `docs/implementation-spec.md` | 要寫程式之前。12 條規範 ＋ 可以整段照抄的範例 ＋ 實測結果 |
 | `docs/redesign.md` | 要動設計之前。功能盤點、分區、被推翻過的方案與理由、DSH 與 ST 的研究附錄 |
 | `docs/storage-layout.md` | 要動資料格式之前 |
+| **`docs/storage-benchmark.md`** | **要討論「用不用資料庫／向量」之前**。12 萬則的實測：掃描、SQLite、FTS5、bigram、向量、WAL 成本 |
+| **`docs/search-plan.md`** | **要動「搜尋」之前**。`lib/search.js` 的形狀、`seq` 的定義、索引失效規則、UI 接線 |
+| **`docs/vector-memory-plan.md`** | **要動「向量記憶」之前**。官方（SillyTavern／DSH）怎麼做的查證、`vector.json`、索引格式、檢索注入、成本 |
+| `docs/turns-memory-plan.md` | 要動「每句一檔／記憶」之前（§1 是「不要資料庫」的原始理由） |
 | **`docs/street-storage-plan.md`** | **要動「酒館街」或房間儲存之前**。街的入口與層級、`rooms/<roomId>/` 的新佈局、session 綁定、遷移步驟（**草案，尚未實作**） |
 | `docs/design-comparison.md` | 想知道「為什麼不抄 SillyTavern 的某個做法」 |
 | **`docs/reply-format.md`** | **要碰「訊息怎麼被讀懂」之前**。回覆格式的契約（模型可以吐什麼、kind 清單、節點形狀、容錯行為、消費者介面） |

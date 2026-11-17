@@ -32,3 +32,6 @@ coverage/
 .privacy-denylist.txt
 AGENTS.local.md
 CLAUDE.local.md
+
+# 基準測試產物（每次跑都不同，不進版控）
+bench/results/

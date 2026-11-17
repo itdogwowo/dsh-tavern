@@ -2,6 +2,211 @@
 
 版本號照 [Semantic Versioning](https://semver.org/lang/zh-TW/)。
 
+## 未發布 — 儲存與檢索的實測（只有文件與基準腳本）
+
+- 新增 `bench/storage-bench.mjs`＋`docs/storage-benchmark.md`：在宿主 Node 24.21.0
+  實測 5k／30k／120k 則的純文字掃描、SQLite `instr`、FTS5 `unicode61`／`trigram`、
+  bigram 文字索引、向量暴力檢索、`turns/` 投影與 SQLite WAL／鎖。
+- 結論不變：**檔案是真相，SQLite 只可能是可丟索引，向量不需要資料庫**。
+  `docs/turns-memory-plan.md` §1 的三個理由改成量到的（中文 FTS5 召回 0、
+  只複製 `.db` 少列、`node:sqlite` 的版本矩陣）。
+- 沒有版本號變更：宿主半／瀏覽器半／agent 面一行程式都沒動，`npm test` 十三套不變。
+
+## 2.24.0 — 向量設定的層級歸位（酒館層設定、房間層索引）
+
+使用者的指正：
+
+> 所以你的描述是在房間中設定向量，而不是在酒館當中設定向下載向數據庫就好像怪怪的
+
+對，之前把「引擎／embedding 來源／神經引擎下載」全部畫在**房間**分頁，
+但這三樣東西的層級其實是：權重與 server＝**全 DSH 共用**、引擎與來源＝**酒館層
+（所有房間共用）**、索引與記憶才是**每間房各自一份**。這一版把 UI 跟層級對齊：
+
+- **⚙️ 設定 新增「🔎 向量引擎」**：啟用／引擎／來源／模型／金鑰／檢索參數，
+  加上神經引擎的**下載／啟動／停止／刪除**（標明全 DSH 共用）。
+- **房間的「🔎 向量」只剩索引**：狀態、建立／更新、清除；不再有引擎選單、
+  來源欄位或下載按鈕，改為顯示「這間酒館目前的引擎」＋指向 ⚙️ 設定。
+- 宿主半新增 `vector.config`（酒館層設定，不需要指定房間；回 config ＋ neural 狀態）。
+- 測試：`test-client` 4z（房間索引）＋ 4z2（酒館層引擎：全房共用、神經下載需
+  `confirm`、外部欄位）；`npm test` **十六套全綠**。
+- 文件：`docs/vector-memory-plan.md` §2.0 層級表、§4 兩塊 UI；README 同步。
+
+⚠️ 宿主半（`lib/index.js`）與 client 都改了：**要重啟 `dsh web` 並重新載入頁面**。
+
+---
+
+## 2.23.0 — 神經引擎「按才下載」（插件本身仍然零權重）
+
+使用者的要求：
+
+> 要神經 embedding 就必然要引入模型權重＋ONNX runtime（幾百 MB 依賴）
+> 這部份就可以幫助用戶下載讓他們自己選擇去下載，而不是直接放進去插件當中
+
+所以這一版加的是**下載器**，不是權重：
+
+- **`lib/neural.js`**（新）：選用的神經引擎。使用者按「下載神經引擎」才下載
+  - llama.cpp prebuilt（`llama-server`；GitHub Releases，GitHub API 解析最新版，
+    macOS arm64 有釘住的保底版本）
+  - `bge-small-zh-v1.5-q8_0.gguf`（HuggingFace，**26 MB**）
+  到 `~/.dsh/cache/dsh-tavern/neural/`（**不進 git、不進插件包**，可一鍵刪除）。
+  下載完由本機 llama-server 提供 OpenAI 相容 `/v1/embeddings`；`ensureServer()`
+  自動啟動／重用、`/health` 輪詢、`server.json` 記錄 pid／port。
+- **`lib/vector.js`**：新增引擎 `neural`（索引按引擎分資料夾；模型 id
+  `bge-small-zh-v1.5-q8_0`）；embedding 走本機 `/v1/embeddings`，客戶端邏輯與
+  外部 OpenAI 相同；server 沒開就明確報錯（agent 面照舊安靜跳過）。
+- **宿主半**：`neural.status/download/start/stop/remove` 五個 op；`vector.build/
+  test/query` 在 neural 引擎下會先 `ensureServer()`（不用自己按啟動）。
+- **🔎 向量分頁**：引擎選單多「神經」；顯示下載進度（runtime／模型、%／MiB）、
+  下載／啟動／停止／刪除；下載是背景 job，關掉分頁也會繼續（輪詢狀態）。
+- **測試**：`test-neural.mjs`（平台／asset／保底／路徑／狀態，不真的下載）加入
+  `npm test`；`test-neural-live.mjs` 手動跑真的下載＋llama-server＋相似度驗證；
+  `test-vector` 補 neural 引擎；`test-client` 4z 補下載／啟動 UI。
+  `npm test` **十六套全綠**。
+- **真實驗證**（`test-neural-live.mjs`，macOS arm64／Node 24.21）：真的下載
+  llama.cpp prebuilt（壓縮 11 MiB → 解壓 58 MiB）＋ bge-small-zh 模型（25 MiB）、
+  啟動 llama-server、打 `/v1/embeddings` → **512 維**；相關句子相似度 **0.711**、
+  無關句子 **0.383**；第二次 ensureServer 重用同一個 server。
+- 文件：`docs/vector-memory-plan.md` 補神經引擎（§2.2b：來源、大小、生命週期、
+  平台、成本、限制）。
+
+⚠️ 宿主半（`lib/index.js`）改了：**要重啟 `dsh web`**。不下載神經引擎就完全
+沒有額外負擔（預設仍是內建引擎）。
+
+---
+
+## 2.22.0 — 向量引擎內建（單一插件、零外部依賴）
+
+使用者的要求：
+
+> 我並不會透過外部安裝拆件，也就是如果這個插件需要插件的話，應該自己具備，
+> 不要倚賴外部的東西。
+
+所以 2.21.1 的 companion 插件（`plugins/dsh-embed-local`，Transformers.js／ONNX）
+整包移除——那仍然是「另一個要裝的東西」。這一版把向量能力直接做進
+`lib/vector.js`：
+
+- **內建引擎 `builtin-hash-v1`**：字元 n-gram（中文 2/3-gram、拉丁字詞）特徵哈希
+  → 1024 維 → TF `1+log(count)` → L2 正規化；查詢與文件同一個函式，點積＝餘弦。
+  **純 JS、零依賴、免安裝、免 API、完全離線**；把全域 `fetch` 拿掉也照樣運作。
+- ⚠️ 誠實限制：它是**字面特徵向量**，不是神經語義模型（「客棧」≠「旅店」）。
+  要神經 embedding 的人在 🔎 向量 選「外部 OpenAI 相容」自己填 provider 即可
+  ——**選項，不是依賴**；不填也完全能用。
+- `lib/vector.js`：`provider.engine: 'local' | 'openai'`（預設 local；舊設定
+  用「有沒有 baseUrl」推斷）；內建模型固定 `builtin-hash-v1`；切引擎不會把外部
+  金鑰帶過去；外部路徑的批次／錯誤處理維持原樣。
+- 🔎 向量分頁：**引擎選單**（預設內建 → 不出現來源／模型／金鑰欄位）；
+  內建按鈕叫「測試向量」、外部叫「測試連線」。
+- 測試：`test-vector.mjs` 重寫（內建引擎的相似度／離線、增量、外部客戶端錯誤、
+  檢索失敗路徑）；`test-agent` 9e 改用內建引擎（完全不需要 fetch）；
+  `test-client` 4z 驗引擎切換與 patch 形狀。`npm test` **十五套全綠**。
+- 文件：`docs/vector-memory-plan.md` 重寫（官方查證＋為什麼不拆插件＋內建引擎的
+  限制）；README／`docs/plan.md` 同步。
+
+⚠️ 宿主半（`lib/index.js`）與 agent 面都改了：**要重啟 `dsh web`**。
+向量預設關閉；到 🔎 向量 開啟、存一次、按「建立／更新向量」即可（不用裝任何東西）。
+
+---
+
+## 2.21.1 — 本機 embedding 插件（DSH 是萬物皆插件）
+
+使用者的修正：
+
+> 但是 DSH 是萬物皆插件喎，唔應該咁㗎喎，而且對方也是用 note JS
+
+上一版把「DSH 核心沒有 embedding 服務」誤當成「embedding 一定要外接」——那是錯的。
+DSH 的能力本來就該做成插件（`@deepseek-ai/dsh-llm` 自己就是服務＋adapter 插件）。
+這一版補上 companion 插件 **`plugins/dsh-embed-local`**：
+
+- 獨立 bundle（`dsh.bundle.patch`），依賴 `@huggingface/transformers`（ONNX）只住在
+  這個插件裡；`index.js` 只 import `node:`，重依賴**第一次算向量時**才動態 import
+  → 缺依賴回 503，DSH 照樣啟動（不重蹈「宿主同步導入失敗整個 dsh web 起不來」）。
+- OpenAI 相容端點：`/api/dsh-embed/v1/embeddings`、`/health`、`/models`；
+  本機同源圍籬；依 `maxBatch` 分批；錯誤明確（503 缺依賴／500 模型錯誤）。
+- 預設模型 `Xenova/jina-embeddings-v2-base-zh`（768 維、中英），可改 `model`／
+  `dtype`（fp32／fp16／q8）／`maxBatch`；模型下載到 `<DSH_HOME>/cache/dsh-embed/`。
+- 酒館 🔎 向量多一顆 **「用本機插件」**：把來源填成 `<目前 origin>/api/dsh-embed/v1`
+  （只填網址，不呼叫）；儲存後按「測試連線」。
+- 實測：本機 Node 24.21.0 用 `Xenova/all-MiniLM-L6-v2` 載入模型、2 段文字 → 384 維 OK。
+- 測試：`plugins/dsh-embed-local/test-route.mjs`（形狀／分批／圍籬／缺依賴 503，
+  **不需要模型**）加進 `npm test`；`test-embedder.mjs` 會下載模型，手動跑。
+  `npm test` **十六套全綠**。
+
+⚠️ 這是**另一個插件**：要另外安裝（Plugins → Add plugin，選
+`plugins/dsh-embed-local`）。不裝也不影響酒館——只是沒有本機 embedding 來源，
+仍可填外部 OpenAI 相容 provider。
+
+---
+
+## 2.21.0 — 向量記憶（官方怎麼做，我們跟著做哪一半）
+
+使用者（原始需求）：
+
+> 我並不需要跨房間搜尋，我只需要一些向量數據庫和普通的記憶系統，真的不需要嗎？
+> 你去看看官方怎樣做先？
+
+**先查官方**（結論寫在 `docs/vector-memory-plan.md`）：
+
+- SillyTavern 官方的形狀是 **本機檔案型向量索引（Vectra，JSON 存在使用者資料夾的
+  `/vectors`）＋ 使用者自己選的 embedding provider**（本機 Transformers／Ollama／
+  vLLM，或 OpenAI／Cohere／SiliconFlow 等 API）。Chat Vectorization 的預設值是
+  「每則訊息切 400 字塊、最近 2 則當查詢、門檻 25%、取 3 則、最近 5 則不檢索」。
+- **DSH 官方沒有** embedding 服務／向量索引／RAG 套件：唯一的模型入口
+  `@deepseek-ai/dsh-llm` 只有文字串流。所以 embedding 一定得外接——這點跟 ST 相同。
+
+**這一版照那個形狀做**（不引入任何依賴）：
+
+- **`lib/vector.js`（新）**：OpenAI 相容 `/embeddings` 客戶端（批次、金鑰、
+  錯誤明確）；切塊（400 字、自然邊界）；增量索引（`sha1(model+原文)` 沒變就不重算）；
+  索引＝`~/.dsh/cache/dsh-tavern/<酒館>/vectors/<room>/<model>/` 的
+  `manifest.json` ＋ `vectors.f32`（L2 正規化、點積＝餘弦）；檢索（門檻／topK／
+  retain 最近 N 則不檢索）；失敗一律安靜跳過。
+- **宿主半 6 個 op**：`vector.read/write/build/purge/test/query`。
+- **agent 面**：`agent/pre-step` 用最近幾則訊息檢索，命中片段以「過去的片段」模板
+  接在最新使用者訊息前面（走跟記憶／世界書同一條路；**不動系統提示前綴**，
+  對 KV 快取友善）。
+- **🔎 向量分頁**：啟用開關、來源／模型／金鑰（空白＝保留，另有清除金鑰）、
+  查詢則數／取回塊數／門檻、儲存、測試連線、建立／更新向量（回報新算／沿用）、
+  清除（二段確認）、狀態（塊數／維度／大小／是否過期）。
+- **文件**：新增 `docs/vector-memory-plan.md`（官方查證＋設計＋成本＋限制）；
+  README／`docs/plan.md`／`docs/storage-benchmark.md`／`docs/turns-memory-plan.md` 同步。
+- **測試**：新增 `test-vector.mjs`；`test-agent` 9e（pre-step 真的注入、關掉不動、
+  provider 掛掉放行）；`test-client` 4z（分頁／RPC 參數／二段清除）。`npm test`
+  **十五套全綠**。
+
+⚠️ 宿主半改了（`lib/index.js`、`lib/agent.js`）：**要重啟 `dsh web`**；
+向量預設關閉，要到 🔎 向量 分頁設好 provider 才會作用。
+
+---
+
+## 2.20.0 — 跨房搜尋（純檔案、可丟索引）
+
+使用者（原始需求）：
+
+> 我應該用 SQLite 做記憶系統好還是直接用純文本記錄好？還有一些小工具也是這些問題，
+> 例如向量數據庫這些
+
+**先量再講**：`bench/storage-bench.mjs`＋`docs/storage-benchmark.md` 把三條路都實測了
+（12 萬則：純文字掃描 114 ms、SQLite 全表掃描 28 ms、FTS5 中文召回 0、
+bigram 索引查詢 ≈0 ms、向量暴力 79 ms／10 萬條）。結論是**檔案仍然是真相**，
+所以這一版照那個結論做了第一個「小工具」：搜尋。
+
+- **`lib/search.js`**（新）：掃描 `chat.jsonl`（`seq` 與 `turns/`／記憶來源同一套號碼），
+  加上選用的 bigram 索引。索引只是一份 JSON，住
+  `~/.dsh/cache/dsh-tavern/<酒館>/search/`（per-room `mtimeMs`＋`size` 指紋判斷過期）；
+  過期／壞掉／刪掉一律退回掃描，`chat.jsonl` 一個字都不動。
+- **三個 op**：`search.query`／`search.index`／`search.status`（宿主半）。
+- **🔍 搜尋分頁**（瀏覽器半）：這一間房／整間酒館、命中列顯示「第 N 句 · 誰」與前後文、
+  點一下跳到那一則（跨房先換房間再捲）；「⚡ 建立索引」按鈕顯示索引大小。
+- **測試**：新增 `test-search.mjs`（`seq` 對帳、召回、索引＝掃描、過期／壞掉退掃描、
+  快取不進酒館資料夾）＋ `test-client` 4y（分頁、RPC 參數、seq／snippet、跳轉、
+  範圍切換、空查詢）。`npm test` **十四套全綠**。
+- 文件：`docs/search-plan.md`（設計）、`docs/storage-benchmark.md`（實測）、
+  README／`docs/plan.md`／`docs/turns-memory-plan.md` 同步。
+
+⚠️ 宿主半改了（`lib/index.js`）：**要重啟 `dsh web` 才有搜尋 op**；瀏覽器半會自己推上去。
+
+---
+
 ## 2.19.1 — 整合 `origin/main` 的 2.14.1（模型選單捲動）
 
 這一版沒有新功能，只有**把遠端 2.14.1 整合進來**：

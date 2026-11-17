@@ -752,6 +752,141 @@ console.log('1. 匯出 OK — build =', AGENT_BUILD)
   console.log('9b. 記憶注入 OK — 房間層、不看關鍵字、可關、位置、預算、沒有綁定就放行')
 }
 
+/* --------------------- 向量記憶：pre-step 真的會注入（2.21／2.22）--------------------- */
+
+{
+  /**
+   * `lib/vector.js` 自己有自己的測試（`test-vector.mjs`）；這一節驗的是**接線**：
+   * agent 面真的會在 `agent/pre-step` 拿最近幾則訊息去查向量索引、把命中接在
+   * 最新使用者訊息前面。預設引擎是**內建的**（免安裝、免 API）——所以這裡連
+   * fetch 都不需要；外部引擎掛掉那一條另外驗「原樣放行」。
+   */
+  __clearCache()
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-tavern-vector-'))
+  const root = join(dir, '酒館')
+  const SID = 'session-vector-0000-1111-2222-333344445555'
+  const room = 'vec-room-0001'
+  const oldHome = process.env.DSH_HOME
+  process.env.DSH_HOME = join(dir, 'dsh-home')
+  const vector = await import('./lib/vector.js')
+
+  try {
+    mkdirSync(join(root, 'characters'), { recursive: true })
+    mkdirSync(join(root, '.sessions'), { recursive: true })
+    mkdirSync(join(root, 'rooms', room), { recursive: true })
+    writeFileSync(join(root, 'characters', '老闆娘.json'), JSON.stringify({ name: '老闆娘', description: '店主。' }))
+    writeFileSync(
+      join(root, '.sessions', `${SID}.json`),
+      JSON.stringify({ sessionId: SID, character: '老闆娘', room, chat: '夜晚' }),
+    )
+    // 記憶關掉：注入的區塊只可能來自向量檢索。
+    writeFileSync(
+      join(root, 'rooms', room, 'room.json'),
+      JSON.stringify({ version: 2, name: '夜晚', host: '老闆娘', memoryEnabled: false }),
+    )
+    const texts = ['很久以前的一件舊事', '阿蘅在鯨落港等你', '最近說的一句']
+    writeFileSync(
+      join(root, 'rooms', room, 'chat.jsonl'),
+      texts.map((text) => JSON.stringify({ name: '甲', mes: text })).join('\n') + '\n',
+    )
+    const messages = texts.map((text, index) => ({ seq: index + 1, text }))
+
+    // ① 內建引擎：不用 provider、不用 fetch，直接建索引。
+    const local = vector.normalizeVectorConfig({
+      ...vector.DEFAULT_VECTOR_CONFIG,
+      enabled: true,
+      retrieval: { queryMessages: 1, topK: 1, minScore: 0.9, retain: 0 },
+    })
+    vector.writeVectorConfig(root, local)
+    await vector.buildRoomVectors({ tavernDir: root, room, messages, config: local })
+
+    const listeners = new Map()
+    const ctx = {
+      effect: (fn) => fn(),
+      systemPrompt: {
+        variable: () => () => {},
+        section: () => () => {},
+        suppressRuntimeContext: () => () => {},
+      },
+      inject: () => ({ then: () => {} }),
+      on(event, listener) {
+        listeners.set(event, listener)
+        return () => {}
+      },
+    }
+    apply(ctx, { card: '', user: '阿明' })
+    const preStep = listeners.get('agent/pre-step')
+    assert.equal(typeof preStep, 'function', '向量檢索也要走 agent/pre-step')
+    const makePayload = (text) => ({
+      agent: { id: SID, session: { header: { cwd: root } } },
+      messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } }],
+      turn: 1,
+      step: 2,
+      signal: undefined,
+    })
+    const enterWith = (messages2) => async () => ({ kind: 'enter', messages: messages2 })
+
+    const payload = makePayload('阿蘅在鯨落港等你')
+    const injected = await preStep(payload, enterWith(payload.messages))
+    assert.equal(injected.messages[0].content.length, 2, '向量檢索要插一個文字區塊')
+    const block = injected.messages[0].content[0].text
+    assert.ok(block.includes('以下是對話中較久'), '要用預設模板：' + block.slice(0, 100))
+    assert.ok(block.includes('第 2 句'), '要回出那一則的 seq：' + block.slice(0, 160))
+
+    // ② 關掉 → 什麼都不變。
+    vector.writeVectorConfig(root, { ...local, enabled: false })
+    const offPayload = makePayload('阿蘅在鯨落港等你')
+    const off = await preStep(offPayload, enterWith(offPayload.messages))
+    assert.equal(off.messages[0].content.length, 1, '沒啟用就不動訊息')
+
+    // ③ 外部引擎掛掉 → 原樣放行（向量壞掉不能讓對話跑不起來）。
+    //    先建一份外部索引（假 fetch），再把 fetch 弄壞，確保走到「查詢 embedding」那一步。
+    const external = vector.normalizeVectorConfig({
+      ...vector.DEFAULT_VECTOR_CONFIG,
+      enabled: true,
+      provider: { engine: 'openai', baseUrl: 'http://127.0.0.1:9/v1', model: 'test-embed' },
+      retrieval: { queryMessages: 1, topK: 1, minScore: 0.9, retain: 0 },
+    })
+    vector.writeVectorConfig(root, external)
+    const fakeFetch = async (url, options) => {
+      const body = JSON.parse(options.body)
+      const inputs = Array.isArray(body.input) ? body.input : [body.input]
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: inputs.map((text) => {
+            const values = [0, 0, 0, 0, 0, 0, 0, 0]
+            for (let index = 0; index < text.length; index += 1) values[index % 8] += text.charCodeAt(index)
+            return { embedding: values }
+          }),
+        }),
+        text: async () => '',
+      }
+    }
+    await vector.buildRoomVectors({ tavernDir: root, room, messages, config: external, fetchImpl: fakeFetch })
+    vector.forgetVectorCaches()
+
+    const savedFetch = globalThis.fetch
+    globalThis.fetch = async () => {
+      throw new Error('連線失敗')
+    }
+    try {
+      const brokenPayload = makePayload('阿蘅在鯨落港等你')
+      const broken = await preStep(brokenPayload, enterWith(brokenPayload.messages))
+      assert.equal(broken.messages[0].content.length, 1, 'provider 掛掉要安靜跳過')
+    } finally {
+      globalThis.fetch = savedFetch
+    }
+  } finally {
+    if (oldHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = oldHome
+    vector.forgetVectorCaches()
+    rmSync(dir, { recursive: true, force: true })
+  }
+  console.log('9e. 向量記憶注入 OK — 內建引擎免 fetch、關掉不動、外部 provider 掛掉就放行')
+}
+
 /* --------------------- 世界書的注入位置（2.6.59）--------------------- */
 
 {

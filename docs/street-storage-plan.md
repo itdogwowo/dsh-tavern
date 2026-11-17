@@ -208,8 +208,10 @@ UI 叫「房間／包廂」，資料夾叫 `chats/`；`room.json` 是設定、`c
   **不是**酒館資料夾的一部分，也不能跟著酒館帶走。
 - DSH 的 session 是 JSONL；另外有 `dsh-session-query-sqlite` 這個查詢索引，
   但那是「搜尋 session」用的，不是插件資料庫。
-- 插件 API 沒有「每個插件一個 SQL 資料庫」。真要 SQLite 只能自己 bundle
-  （違反零執行期依賴，也破壞可攜性）。
+- 插件 API 沒有「每個插件一個 SQL 資料庫」。`node:sqlite` 是 Node 內建的
+  （宿主 Node 24.21 實測可用；Node 22.5 要 `--experimental-sqlite`、22.23 起免 flag
+  但仍噴 `ExperimentalWarning`），但**只准當可丟索引**：不能住酒館資料夾、
+  要 lazy import、沒有它也能運作。實測見 `docs/storage-benchmark.md`。
 - **酒館的決定：檔案是真相，不引入資料庫。** 需要加速時，只做**可重建的快取**
   （宿主記憶體；要跨重啟就放 `ctx.storageDomain`），而且快取永遠不是真相。
   現在的 `~/.dsh/taverns.json` 是唯一一份全域檔（街的名冊）。

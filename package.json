@@ -1,6 +1,6 @@
 {
   "name": "dsh-tavern",
-  "version": "2.19.1",
+  "version": "2.24.0",
   "description": "酒館模式：一間酒館＝一個你選的資料夾。新增時在裡面建立人物卡／世界書／對話／設定的結構，UI 只讀寫這些檔案",
   "license": "MIT",
   "author": "itdogwowo",
@@ -29,6 +29,9 @@
     "lib/shop.js",
     "lib/samplers.js",
     "lib/memory.js",
+    "lib/search.js",
+    "lib/vector.js",
+    "lib/neural.js",
     "lib/worldbook.js",
     "lib/workflow.js",
     "samples/characters/老闆娘.png",
@@ -40,7 +43,8 @@
   ],
   "scripts": {
     "verify": "node verify.mjs",
-    "test": "node verify.mjs && node test-pngcard.mjs && node test-worldbook.mjs && node test-agent.mjs && node test-preset.mjs && node test-samplers.mjs && node test-render.mjs && node test-memory.mjs && node test-workflow.mjs && node smoke.mjs && node test-workspace.mjs && node test-registry.mjs && node test-client.mjs"
+    "test": "node verify.mjs && node test-pngcard.mjs && node test-worldbook.mjs && node test-agent.mjs && node test-preset.mjs && node test-samplers.mjs && node test-render.mjs && node test-memory.mjs && node test-search.mjs && node test-vector.mjs && node test-neural.mjs && node test-workflow.mjs && node smoke.mjs && node test-workspace.mjs && node test-registry.mjs && node test-client.mjs",
+    "bench": "node bench/storage-bench.mjs"
   },
   "keywords": [
     "dsh",
