@@ -3261,12 +3261,24 @@ function spyRpc(seen, extra) {
     supported: true,
     platform: 'macos-arm64',
     runtime: { installed: false, bytes: 0 },
-    model: { installed: false, bytes: 0, name: 'bge-small-zh-v1.5-q8_0.gguf' },
+    model: { installed: false, bytes: 0, name: 'bge-small-zh-v1.5-q8_0.gguf', dim: 512, id: 'bge-small-zh-v1.5-q8_0' },
+    selected: 'bge-small-zh-v1.5-q8_0',
+    models: [
+      { id: 'bge-small-zh-v1.5-q8_0', label: 'BGE small 中文（預設，最快）', dim: 512, hint: '25 MiB', installed: false, bytes: 0, selected: true },
+      { id: 'bge-base-zh-v1.5-q8_0', label: 'BGE base 中文（推薦，品質較好）', dim: 768, hint: '105 MiB', installed: false, bytes: 0, selected: false },
+    ],
     ready: false,
-    server: { running: false, port: 0, url: '' },
+    server: { running: false, port: 0, url: '', model: '' },
     download: { phase: 'idle', step: '', received: 0, total: 0, error: '' },
     dir: '/tmp/neural',
     totalBytes: 0,
+  }
+  const selectNeural = (id) => {
+    neural = {
+      ...neural,
+      selected: id,
+      models: neural.models.map((one) => ({ ...one, selected: one.id === id })),
+    }
   }
   const fakeRpc = (op, args) => {
     calls.push({ op, args })
@@ -3286,8 +3298,18 @@ function spyRpc(seen, extra) {
     }
     if (op === 'vector.test') return Promise.resolve({ engine: config.provider.engine, model: config.provider.engine === 'local' ? 'builtin-hash-v1' : 'test-embed', dim: 1024, ms: 3 })
     if (op === 'neural.status') return Promise.resolve(JSON.parse(JSON.stringify(neural)))
+    if (op === 'neural.select') {
+      selectNeural(args.model)
+      return Promise.resolve({ selected: args.model, status: JSON.parse(JSON.stringify(neural)) })
+    }
     if (op === 'neural.download') {
-      neural = { ...neural, ready: true, runtime: { installed: true, bytes: 1024 }, model: { installed: true, bytes: 1024, name: 'bge-small-zh-v1.5-q8_0.gguf' } }
+      neural = {
+        ...neural,
+        ready: true,
+        runtime: { installed: true, bytes: 1024 },
+        model: { ...neural.model, installed: true, bytes: 1024 },
+        models: neural.models.map((one) => (one.id === neural.selected ? { ...one, installed: true, bytes: 1024 } : one)),
+      }
       return Promise.resolve({ started: true, status: JSON.parse(JSON.stringify(neural)) })
     }
     if (op === 'neural.start') {
@@ -3327,6 +3349,18 @@ function spyRpc(seen, extra) {
   tree = renderComponent(RoomVectorPane, props)
   text = flatten(tree)
   assert.ok(text.includes('全 DSH 共用'), '神經引擎要標明全 DSH 共用：' + text.slice(0, 260))
+  const modelSelect = collect(tree, (el) => el.type === 'select' && el.props['aria-label'] === '神經模型（全 DSH 共用）')[0]
+  assert.ok(modelSelect !== undefined, '要有神經模型選單')
+  assert.equal(modelSelect.props.value, 'bge-small-zh-v1.5-q8_0', '預設 small')
+  calls.length = 0
+  modelSelect.props.onChange({ target: { value: 'bge-base-zh-v1.5-q8_0' } })
+  await tick()
+  const selectCall = calls.find((one) => one.op === 'neural.select')
+  assert.ok(selectCall !== undefined, '換模型要送 neural.select')
+  assert.equal(selectCall.args.model, 'bge-base-zh-v1.5-q8_0')
+  tree = renderComponent(RoomVectorPane, props)
+  text = flatten(tree)
+  assert.ok(text.includes('BGE base') && text.includes('768 維'), '選單要顯示所選模型的維度：' + text.slice(0, 260))
   assert.ok(text.includes('下載神經引擎'), '要有下載按鈕')
   calls.length = 0
   const downloadBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('下載神經引擎'))[0]

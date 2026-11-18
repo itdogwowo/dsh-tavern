@@ -262,9 +262,9 @@ v1 會自動建立／認養一間「預設酒館」。那筆紀錄到了 v2 還�
 索引只是 `~/.dsh/cache/` 可丟的快取，對話一個字都不動）。⚠️ 它不是神經語義模型
 （不懂同義詞）。想要真正的神經 embedding，同一頁可以按**「下載神經引擎」**：
 插件本身**不帶**任何模型權重，只在你按下去之後才下載 llama.cpp runtime ＋
-bge-small-zh 小模型（macOS arm64 實測：下載 ~36 MiB、佔磁碟 ~83 MiB）到
-`~/.dsh/cache/`，之後完全在本機跑、不上傳、不需要 API key；也可以改用
-「外部 OpenAI 相容」provider。
+你可選的 BGE 中文模型（small 25 MiB／base 105 MiB／large 332 MiB，q8）到
+`~/.dsh/cache/`，之後完全在本機跑、不上傳、不需要 API key；換模型只要再下載
+另一個檔＋重建索引。也可以改用「外部 OpenAI 相容」provider。
 層級：神經引擎的權重／server 是**整個 DSH 共用一份**；引擎與來源設定是**一間酒館所有房間共用**；
 只有向量索引與記憶是**每間房各自一份**。設計與「官方怎麼做」：
 [docs/vector-memory-plan.md](docs/vector-memory-plan.md)。

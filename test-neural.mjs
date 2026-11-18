@@ -17,17 +17,25 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  DEFAULT_NEURAL_MODEL,
   FALLBACK_ASSETS,
   MODEL_FILE,
   MODEL_URL,
+  NEURAL_MODELS,
   assetLabel,
   downloadStatus,
   findServerBinary,
+  modelInstalled,
   modelPath,
+  modelPathFor,
   neuralDir,
   neuralEndpointSync,
+  neuralModelById,
   neuralReady,
+  neuralSelectedModel,
   neuralStatus,
+  readNeuralSelection,
+  writeNeuralSelection,
   pickReleaseAsset,
   platformTarget,
   removeNeural,
@@ -127,6 +135,35 @@ try {
     assert.equal(neuralReady(env), false)
     assert.equal(neuralEndpointSync(env), '')
     console.log('4. 路徑／狀態／server.json／刪除 OK')
+  }
+
+  /* 4b. 模型選擇（全 DSH 共用；只寫選擇、不下載） */
+  {
+    assert.equal(DEFAULT_NEURAL_MODEL, 'bge-small-zh-v1.5-q8_0')
+    assert.equal(NEURAL_MODELS.length >= 3, true, '至少 small／base／large 三個模型')
+    assert.equal(neuralModelById('no-such-model'), null, '不認得的模型要回 null')
+    assert.equal(readNeuralSelection(env), DEFAULT_NEURAL_MODEL, '沒設定時預設 small')
+    assert.equal(neuralSelectedModel(env).id, DEFAULT_NEURAL_MODEL)
+
+    const base = neuralModelById('bge-base-zh-v1.5-q8_0')
+    assert.ok(base !== null)
+    assert.equal(base.dim, 768)
+    writeNeuralSelection(env, base.id)
+    assert.equal(readNeuralSelection(env), base.id, '寫入後要讀得回選的模型')
+    assert.equal(neuralSelectedModel(env).id, base.id)
+    assert.equal(modelPath(env), modelPathFor(base, env), 'modelPath 要跟著目前選的模型')
+    assert.equal(modelPath(env).endsWith(base.file), true)
+    assert.equal(modelInstalled(base, env), false, '沒下載的模型要說沒有')
+    assert.throws(() => writeNeuralSelection(env, 'no-such-model'), /不認得/, '壞模型 id 要明確報錯')
+
+    const status = neuralStatus(env)
+    assert.equal(status.selected, base.id)
+    assert.equal(status.model.id, base.id)
+    assert.equal(status.model.dim, 768)
+    assert.equal(Array.isArray(status.models), true)
+    assert.equal(status.models.filter((one) => one.selected).length, 1, '只有一個 selected')
+    writeNeuralSelection(env, DEFAULT_NEURAL_MODEL)
+    console.log('4b. 模型選擇：preset／讀寫／路徑／狀態 OK')
   }
 
   /* 5. 首頁狀態：下載器沒跑時是 idle（不是 undefined） */

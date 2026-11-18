@@ -152,8 +152,8 @@ try {
     const neural = configOf({ provider: { engine: 'neural' } })
     assert.equal(neural.provider.engine, 'neural')
     assert.equal(vectorConfigured(neural), true, '神經引擎：啟用＝設定完成（下載與否是另一件事）')
-    assert.equal(effectiveModel(neural), NEURAL_MODEL_ID)
-    await assert.rejects(embedTexts({ config: neural, texts: ['x'] }), /神經引擎沒有在跑/, '沒啟動時要說清楚（不是靜靜回空）')
+    assert.equal(effectiveModel(neural, env), NEURAL_MODEL_ID)
+    await assert.rejects(embedTexts({ config: neural, texts: ['x'], env }), /神經引擎沒有在跑/, '沒啟動時要說清楚（不是靜靜回空）')
     console.log('1. 設定：內建預設／舊設定推斷／金鑰／切引擎 OK')
   }
 

@@ -12,6 +12,32 @@
   只複製 `.db` 少列、`node:sqlite` 的版本矩陣）。
 - 沒有版本號變更：宿主半／瀏覽器半／agent 面一行程式都沒動，`npm test` 十三套不變。
 
+## 2.25.0 — 神經模型可選（small／base／large）
+
+使用者的要求：
+
+> 好的，請幫我添加這個功能我再測試驗證有什麼分別？
+
+- **`lib/neural.js`**：新增 `NEURAL_MODELS` preset（全部 MIT、q8_0）：
+  - `bge-small-zh-v1.5-q8_0`：25 MiB、512 維（**預設**）
+  - `bge-base-zh-v1.5-q8_0`：105 MiB、768 維（品質較好，推薦）
+  - `bge-large-zh-v1.5-q8_0`：332 MiB、1024 維（慢、索引大）
+  選擇存在 `~/.dsh/cache/dsh-tavern/neural/config.json`（全 DSH 共用）；
+  `neural.select` 只記選擇、不下載；下載器只下載目前選的模型，runtime 已存在
+  就重用；`ensureServer` 發現模型換了會自動重啟 llama-server。
+- **索引按模型分開**：`effectiveModel()` 對 neural 引擎回傳目前選的模型 id，
+  所以換模型＝新的索引資料夾（不會混向量）；舊索引保留，可自行清。
+- **⚙️ 設定 →「🔎 向量引擎」**：神經區多一個**模型下拉**（顯示維度、大小、
+  是否已下載），狀態文字顯示目前模型；換模型後提示索引要重建。
+- 測試：`test-neural` 4b（preset／讀寫／路徑／狀態）、`test-client` 4z2
+  （模型下拉／`neural.select`）、`test-vector` 隔離 env；`npm test` **十六套全綠**。
+- 文件：`docs/vector-memory-plan.md` §2.2b／§4、README 同步。
+
+⚠️ 宿主半（`lib/index.js`）與 client 改了：**重啟 `dsh web` ＋ F5**；預設仍是
+small，不下載新模型就沒有額外磁碟。
+
+---
+
 ## 2.24.0 — 向量設定的層級歸位（酒館層設定、房間層索引）
 
 使用者的指正：

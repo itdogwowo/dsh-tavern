@@ -135,7 +135,13 @@
 | 東西 | 來源 | 大小（約） |
 |---|---|---|
 | llama.cpp prebuilt（`llama-server`） | GitHub Releases `ggml-org/llama.cpp`（由 GitHub API 解析最新版；macOS arm64 有釘住的保底版本） | macOS arm64 實測：壓縮 **11 MiB** → 解壓 **58 MiB**（其他平台不同） |
-| `bge-small-zh-v1.5-q8_0.gguf` | HuggingFace `CompendiumLabs/bge-small-zh-v1.5-gguf` | 實測 **25 MiB** |
+| **模型（可選）** | HuggingFace `CompendiumLabs/bge-*-zh-v1.5-gguf`（MIT） | small **25 MiB**（512 維）／base **105 MiB**（768 維）／large **332 MiB**（1024 維），全部 q8_0 |
+
+**模型選擇**：全 DSH 共用一份，選擇存在
+`~/.dsh/cache/dsh-tavern/neural/config.json`（`{ model: "<id>" }`）；換模型＝
+下載另一個 GGUF ＋索引重建（索引目錄按模型分開，舊的不會混）。預設
+`bge-small-zh-v1.5-q8_0`；UI 在 ⚙️ 設定 → 🔎 向量引擎 的下拉選單（顯示維度／大小／
+是否已下載）。
 
 - 下載到 `~/.dsh/cache/dsh-tavern/neural/`（**不進 git、不進插件包**）；UI 有
   「刪除下載」可以整個清掉。
@@ -213,8 +219,9 @@ ANN／向量資料庫的門檻（百萬級、毫秒級）不是酒館。
 
 - **引擎**：內建（預設）／神經（按一次下載）／外部 OpenAI 相容（選用）。
   - 內建：只顯示說明與「測試向量」；沒有來源／模型／金鑰欄位。
-  - 神經：顯示下載進度（runtime／模型、% 與 MiB）、下載／啟動／停止／刪除；
-    下載與啟動都要使用者按（沒有任何背景偷偷下載）。
+  - 神經：**模型下拉**（small／base／large，顯示維度、大小、是否已下載）、
+    下載進度（runtime／模型、% 與 MiB）、下載／啟動／停止／刪除；
+    下載與啟動都要使用者按（沒有任何背景偷偷下載）。換模型後索引要重建。
   - 外部：來源、模型、API 金鑰（空白＝保留；另有清除金鑰）。
 - 檢索參數：查詢用最近幾則／取回幾塊／最低相似度。
 - 按鈕：儲存設定、測試（內建＝測試向量／外部＝測試連線）、建立／更新向量
