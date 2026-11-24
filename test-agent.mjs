@@ -430,6 +430,87 @@ console.log('1. 匯出 OK — build =', AGENT_BUILD)
   console.log('8. session 綁定 OK — 綁定優先、退回 preset、壞檔與跳脫都不丟錯')
 }
 
+/* ------------------- 8b. 酒館街：cwd 是街，靠街層綁定找回酒館 ------------------- */
+
+{
+  __clearCache()
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-tavern-street-bind-'))
+  const street = join(dir, '我的街')
+  const root = join(street, 'taverns', '酒館A')
+  const SID = 'session-street-bind-0000-1111'
+  mkdirSync(join(street, '.sessions'), { recursive: true })
+  mkdirSync(join(root, 'characters'), { recursive: true })
+  mkdirSync(join(root, '.sessions'), { recursive: true })
+  writeFileSync(join(street, 'street.json'), JSON.stringify({ version: 1, layout: 1, name: '我的街' }))
+  writeFileSync(join(root, 'characters', '老闆娘.json'), JSON.stringify({ name: '老闆娘', description: '店主。' }))
+  writeFileSync(
+    join(street, '.sessions', `${SID}.json`),
+    JSON.stringify({ version: 1, sessionId: SID, tavern: '酒館A', character: '老闆娘', room: 'r1', chat: '夜晚' }),
+  )
+  writeFileSync(
+    join(root, '.sessions', `${SID}.json`),
+    JSON.stringify({ version: 1, sessionId: SID, character: '老闆娘', room: 'r1', chat: '夜晚' }),
+  )
+  const agent = { id: SID, session: { header: { cwd: street } } }
+  const binding = resolveBinding(agent)
+  assert.equal(binding.root, root, '街層綁定要指出酒館根目錄')
+  assert.equal(binding.character, '老闆娘')
+  assert.equal(binding.room, 'r1')
+  assert.equal(resolveCardFile(agent, ''), join(root, 'characters', '老闆娘.json'), '卡片要從酒館資料夾找')
+
+  // 酒館那一份不見了 → 街層那份也帶齊欄位，照樣認得出來（但 root 不變）
+  rmSync(join(root, '.sessions', `${SID}.json`))
+  const viaStreet = resolveBinding(agent)
+  assert.equal(viaStreet.root, root)
+  assert.equal(viaStreet.character, '老闆娘')
+  __clearCache()
+
+  // PNG 卡：提示詞住在 ccv3 裡，Agent 面也要讀得到（不是只有 .json）。
+  {
+    const pngShop = join(dir, 'png-shop')
+    mkdirSync(join(pngShop, 'characters'), { recursive: true })
+    mkdirSync(join(pngShop, '.sessions'), { recursive: true })
+    writeFileSync(
+      join(pngShop, '.sessions', `${SID}.json`),
+      JSON.stringify({ version: 1, sessionId: SID, character: '老闆娘', room: 'r', chat: '夜晚' }),
+    )
+    writeFileSync(
+      join(pngShop, 'characters', '老闆娘.png'),
+      readFileSync(new URL('./samples/characters/老闆娘.png', import.meta.url)),
+    )
+    const pngAgent = { id: SID, session: { header: { cwd: pngShop } } }
+    const pngFile = resolveCardFile(pngAgent, '')
+    assert.match(pngFile, /\.png$/, 'PNG 卡要解析成 .png 路徑：' + pngFile)
+    __clearCache()
+    const pngText = readCard(pngFile, '你')
+    assert.ok(pngText.length > 50, 'PNG 卡的提示詞要讀得出來（長度 ' + pngText.length + '）')
+    assert.equal(resolveBinding(pngAgent).character, '老闆娘')
+  }
+
+  // 街外的酒館：tavernPath 是絕對路徑，資料夾不必住街裡
+  const outside = join(dir, '外店')
+  mkdirSync(join(outside, 'characters'), { recursive: true })
+  mkdirSync(join(street, '.sessions'), { recursive: true })
+  writeFileSync(join(outside, 'characters', '酒保.json'), JSON.stringify({ name: '酒保' }))
+  writeFileSync(
+    join(street, '.sessions', `${SID}.json`),
+    JSON.stringify({ version: 1, sessionId: SID, tavernPath: outside, character: '酒保', room: 'r2', chat: '外' }),
+  )
+  const external = resolveBinding(agent)
+  assert.equal(external.root, outside, 'tavernPath 要直接用絕對路徑')
+  assert.equal(resolveCardFile(agent, ''), join(outside, 'characters', '酒保.json'))
+
+  // slug 不可以跳出街（`../` 一律當成沒有指標 → 不解析）
+  writeFileSync(
+    join(street, '.sessions', `${SID}.json`),
+    JSON.stringify({ version: 1, sessionId: SID, tavern: '../../etc', character: '酒保' }),
+  )
+  assert.equal(resolveBinding(agent), null, 'tavern 帶路徑分隔符時不解析')
+
+  rmSync(dir, { recursive: true, force: true })
+  console.log('8b. 酒館街綁定 OK — 街層指標找酒館、酒館那份優先、匯入用絕對路徑、slug 不能跳脫')
+}
+
 /* ------------------- R5：世界書在 pre-step 被注入（接線）------------------- */
 
 {

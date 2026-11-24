@@ -37,6 +37,8 @@ const archivedSessions = []
  * 別的地方，再把對話丟進「未分組」。
  */
 const workspaceCreates = []
+/** 被刪掉的 DSH 工作區登記（`workspaceController.delete`；搬進街之後舊的要收掉）。 */
+const workspaceDeletes = []
 /** 假的「現在活著的 session」（`sessions.list()` 會回這個）。 */
 const liveSessionStubs = []
 /**
@@ -92,6 +94,12 @@ function makeCtx() {
             archivedSessions.push(request.sessionId)
             return Promise.resolve({ archivedSessionIds: [request.sessionId] })
           },
+          // 搬進街之後要把舊的「一間酒館＝一個工作區」登記刪掉（只刪登記，不刪檔案）。
+          delete(request) {
+            const index = Number(String(request.workspaceId).replace(/^ws-/, '')) - 1
+            workspaceDeletes.push({ id: request.workspaceId, path: workspaceCreates[index] ?? '' })
+            return Promise.resolve({ deleted: true })
+          },
           // ⚠️ 「酒館資料夾＝工作區」那一條（見 `ensureDshWorkspace`）。這裡只記錄
           //    路徑：真正的分組是 DSH 的 registry 做的，測試只要確認我們送對了。
           create(request) {
@@ -100,6 +108,14 @@ function makeCtx() {
               workspace: { id: 'ws-' + String(workspaceCreates.length), path: request.path },
               created: true,
             })
+          },
+        }
+      }
+      // 真的 DSH 才有這一份（host 半用 lazy ctx.get；拿不到就跳過清理）。
+      if (name === 'workspaceRegistry') {
+        return {
+          list() {
+            return workspaceCreates.map((path, index) => ({ id: 'ws-' + String(index + 1), path }))
           },
         }
       }
@@ -2683,6 +2699,99 @@ function pngCard(entries) {
     '不可以再把物件字串化成 [object Object]',
   )
   console.log('20. id 型別 OK — 傳錯型別會得到可行動的訊息')
+}
+
+/* --- 21. 酒館街：一個工作區、所有酒館住進去（2.26） --------------------- */
+{
+  // 前面的測試可能把名冊清空了（移除只動清單）——先放一間進來，這一節才有東西可搬。
+  const seedShop = mkdtempSync(join(tmpdir(), 'tavern-smoke-streetshop-'))
+  await callRpc('tavern.add', { path: seedShop, name: '先有一間' }, 30000)
+  // 前面的測試刪掉了幾個暫存資料夾：名冊上還留著的那些先移除，搬遷才有乾淨的前提。
+  const stale = await callRpc('tavern.list')
+  for (const one of Array.isArray(stale.value?.taverns) ? stale.value.taverns : []) {
+    if (one.exists === true) continue
+    await callRpc('tavern.remove', { id: one.id }, 20000)
+  }
+  const before = await callRpc('tavern.list')
+  const beforeList = Array.isArray(before.value?.taverns) ? before.value.taverns : []
+  const beforeCount = beforeList.length
+  assert.ok(beforeCount > 0, '前提：名冊上至少有一間酒館')
+  assert.equal(before.value.street ?? null, null, '前提：這個 home 還沒設定酒館街')
+  const streetDir = mkdtempSync(join(tmpdir(), 'tavern-smoke-street-'))
+  const outside = mkdtempSync(join(tmpdir(), 'tavern-smoke-outside-'))
+
+  // 不能拿一間酒館當街（會把它的內容搬進自己底下）。
+  const refused = await callRpc('street.setup', { path: beforeList[0].path })
+  assert.equal(refused.ok, false, '既有酒館的資料夾不能拿來當街')
+  assert.match(String(refused.error), /已經是一間酒館/, '要說得出來為什麼：' + refused.error)
+
+  const setup = await callRpc('street.setup', { path: streetDir, name: '測試街' }, 60000)
+  assert.equal(setup.ok, true, '設定酒館街要成功：' + setup.error)
+  assert.equal(setup.value.street.path, streetDir)
+  assert.equal(existsSync(join(streetDir, 'street.json')), true, '街要有 street.json')
+  assert.equal(
+    setup.value.migrated.length + setup.value.failed.length,
+    beforeCount,
+    '每一間都要有結果（搬了或回報原因）：' + JSON.stringify(setup.value.failed),
+  )
+  assert.equal(setup.value.failed.length, 0, '沒有對話在跑時應該全部搬得進去：' + JSON.stringify(setup.value.failed))
+
+  const listed = await callRpc('tavern.list')
+  assert.equal(listed.value.street.path, streetDir, '名冊要記住街')
+  const inStreet = listed.value.taverns.filter((one) => one.inStreet === true)
+  assert.equal(inStreet.length, beforeCount, '全部都要標成在街裡')
+  assert.ok(
+    inStreet.every((one) => one.path.startsWith(join(streetDir, 'taverns'))),
+    '每一間的 path 都要在 <街>/taverns/ 底下',
+  )
+
+  // 街＝唯一的那個工作區；舊的「一間酒館＝一個工作區」登記要收掉。
+  assert.equal(workspaceCreates.includes(streetDir), true, 'DSH 工作區要登記「街」')
+  const deletedPaths = workspaceDeletes.map((one) => one.path)
+  assert.ok(deletedPaths.length >= beforeCount, '搬進街的每一間，舊工作區登記都要刪（目前 ' + deletedPaths.length + '）')
+  assert.equal(deletedPaths.includes(streetDir), false, '街自己的登記不能刪')
+
+  // 街裡開一間：不必選資料夾，只要名字。
+  const made = await callRpc('tavern.create', { name: '新店' })
+  assert.equal(made.ok, true, '街裡開店要成功：' + made.error)
+  assert.equal(made.value.added.path, join(streetDir, 'taverns', '新店'))
+  assert.equal(existsSync(join(streetDir, 'taverns', '新店', 'tavern.json')), true)
+
+  // session.bind：酒館那一份是真相，街那層是指標（Agent 面靠它找回酒館）。
+  const rooms = await callRpc('room.list', { id: made.value.added.id })
+  const room = Array.isArray(rooms.value) ? rooms.value[0] : null
+  assert.ok(room !== null && typeof room.room === 'string', '新店要有一間預設房')
+  const sid = 'session-smoke-street-0001'
+  await callRpc('session.bind', {
+    id: made.value.added.id,
+    sessionId: sid,
+    character: room.host || room.character,
+    room: room.room,
+    chat: room.name,
+  })
+  const pointer = JSON.parse(readFileSync(join(streetDir, '.sessions', sid + '.json'), 'utf8'))
+  assert.equal(pointer.tavern, '新店', '街層綁定要指出哪一間酒館')
+  assert.equal(pointer.sessionId, sid)
+  assert.equal(existsSync(join(streetDir, 'taverns', '新店', '.sessions', sid + '.json')), true, '酒館自己那一份也要寫')
+
+  // 概況（`workspace`）要帶街：客戶端靠它決定 session 的 cwd。
+  const summary = await callRpc('workspace')
+  assert.equal(summary.value.street.path, streetDir, 'workspace 概要要帶街')
+
+  // 匯入街外 → 先標「街外」→ 按搬進街才搬（而且會作廢它的 session）。
+  const imported = await callRpc('tavern.add', { path: outside, name: '外店' }, 30000)
+  let card = (await callRpc('tavern.list')).value.taverns.find((one) => one.id === imported.value.added.id)
+  assert.equal(card.inStreet, false, '匯入的資料夾先留在原位（街外）')
+  assert.equal(existsSync(join(outside, 'tavern.json')), true, '匯入不會偷偷搬資料夾')
+  const moved = await callRpc('tavern.move', { id: imported.value.added.id }, 60000)
+  assert.equal(moved.ok, true, '搬進街要成功：' + moved.error)
+  assert.equal(existsSync(join(streetDir, 'taverns', '外店', 'tavern.json')), true, '搬完要住進街裡')
+  card = (await callRpc('tavern.list')).value.taverns.find((one) => one.id === imported.value.added.id)
+  assert.equal(card.inStreet, true)
+
+  rmSync(streetDir, { recursive: true, force: true })
+  rmSync(outside, { recursive: true, force: true })
+  console.log('21. 酒館街 OK — 設定＋全部搬入＋工作區只有街＋開店／綁定指標／匯入後搬進街')
 }
 
 rmSync(home, { recursive: true, force: true })

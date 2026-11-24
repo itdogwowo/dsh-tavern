@@ -31,14 +31,14 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 
 | | |
 |---|---|
-| 版本 | **2.25.0**（**神經模型可選** small／base／large，全 DSH 共用；換模型＝下載另一檔＋索引重建）。2.24.0（**向量設定層級歸位**：引擎／來源／神經下載搬到 ⚙️ 設定（酒館層），房間分頁只留索引）。2.23.0（**神經引擎改為「按才下載」**：`lib/neural.js` 下載 llama.cpp runtime＋bge-small-zh 到 `~/.dsh/cache`（不進插件包）、本機 `/v1/embeddings`；內建引擎仍是預設）。2.22.0（**向量引擎改成內建**：`builtin-hash-v1` 字元 n-gram 特徵哈希、純 JS、零依賴、免安裝／免 API；外部 OpenAI 相容仍是選項。移除 2.21.1 的 companion 插件——使用者要求單一插件自己具備）。2.21.0（**向量記憶**：`lib/vector.js`＋🔎 向量分頁；embedding 外接（OpenAI 相容）、索引只是 cache、agent 在 `pre-step` 注入檢索片段；設計見 `docs/vector-memory-plan.md`）。2.20.0（**跨房搜尋**：`lib/search.js`＋🔍 搜尋分頁；掃描優先、bigram 索引只住快取（實測見 `docs/storage-benchmark.md`、設計見 `docs/search-plan.md`）。2.19.1（整合 `origin/main` 的 **2.14.1**：模型選單可以捲了；preset 沿用 2.15.0 的 `agentPresets` 名冊註冊。2.19.0 是**世界書補完**：`scanDepth`／`probability`／遞迴掃描；2.18.0 是**回覆格式可以控制了**：標記／引號／括號編輯器＋房間層只蓋模式；2.17.0 是**記憶管理器 v1**：房間層 `memory/*.md`、來源、位置與預算、🧠 記憶分頁；2.16.0 是**每句一檔投影 `rooms/<room>/turns/`**；2.15.0 是 **preset 改成註冊進 DSH 的 `agentPresets` 名冊**。2.14.0 是酒館資料夾＝DSH 工作區。**push 一律要先問使用者** |
+| 版本 | **2.26.0**（**酒館街＝一個工作區**：第一次設定選一個資料夾當街，所有酒館住 `<街>/taverns/<slug>/`，所有 session 的 `cwd` 都是街——DSH 側邊欄只剩一個分組；既有酒館設定時一次搬入，舊 session 封存。設計見 `docs/street-workspace-plan.md`）。2.25.0（**神經模型可選** small／base／large，全 DSH 共用；換模型＝下載另一檔＋索引重建）。2.24.0（**向量設定層級歸位**：引擎／來源／神經下載搬到 ⚙️ 設定（酒館層），房間分頁只留索引）。2.23.0（**神經引擎改為「按才下載」**：`lib/neural.js` 下載 llama.cpp runtime＋bge-small-zh 到 `~/.dsh/cache`（不進插件包）、本機 `/v1/embeddings`；內建引擎仍是預設）。2.22.0（**向量引擎改成內建**：`builtin-hash-v1` 字元 n-gram 特徵哈希、純 JS、零依賴、免安裝／免 API；外部 OpenAI 相容仍是選項。移除 2.21.1 的 companion 插件——使用者要求單一插件自己具備）。2.21.0（**向量記憶**：`lib/vector.js`＋🔎 向量分頁；embedding 外接（OpenAI 相容）、索引只是 cache、agent 在 `pre-step` 注入檢索片段；設計見 `docs/vector-memory-plan.md`）。2.20.0（**跨房搜尋**：`lib/search.js`＋🔍 搜尋分頁；掃描優先、bigram 索引只住快取（實測見 `docs/storage-benchmark.md`、設計見 `docs/search-plan.md`）。2.19.1（整合 `origin/main` 的 **2.14.1**：模型選單可以捲了；preset 沿用 2.15.0 的 `agentPresets` 名冊註冊。2.19.0 是**世界書補完**：`scanDepth`／`probability`／遞迴掃描；2.18.0 是**回覆格式可以控制了**：標記／引號／括號編輯器＋房間層只蓋模式；2.17.0 是**記憶管理器 v1**：房間層 `memory/*.md`、來源、位置與預算、🧠 記憶分頁；2.16.0 是**每句一檔投影 `rooms/<room>/turns/`**；2.15.0 是 **preset 改成註冊進 DSH 的 `agentPresets` 名冊**。2.14.0 是酒館資料夾＝DSH 工作區。**push 一律要先問使用者** |
 | 測試 | `npm test` **十六套全綠**（`verify` / `test-pngcard` / `test-worldbook` / `test-agent` / `test-preset` / `test-samplers` / `test-render` / **`test-memory`** / **`test-search`** / **`test-vector`** / **`test-neural`** / **`test-workflow`** / `smoke` / `test-workspace` / `test-registry` / `test-client`）|
 | 架構 | **三個面全部實作完成**：宿主半、瀏覽器半、**Agent 面** |
 | 規範 | 12 條（R1–R13），**每一條都有測試釘住** |
 | 真聊天 | ✅ 打通了；逐字串流、寫回 `.jsonl`、思考列、換角色換卡都實測過 |
 | 安裝 | ✅ `link:` 指回工作區（改工作區＝改插件）。**macOS 這台** |
 | UI | **街**＝`main:tavern-street`（牌坊＋左右店面＋中間路面；街骨架 **DSH 原生配色**、店面吃該酒館 `theme.json`；可捲動）＋插件頁的 `plugins.tab` 分頁；**燈籠**（`sidebar.panellist`，id `tavern-street`）是捷徑。側邊欄**不再接管工作區**。酒館頁五個分區：🏠 大廳／💬 包廂／🎭 卡司／📖 藏書／**⚙️ 設定**；對話頁七個分頁：💬 對話／🖼️ 插圖／⚙️ 房間（含**🎨 外觀 preset**）／**📖 藏書**／**🧠 記憶**／**🕸️ 工作樓**／📄 檔案 |
-| 儲存 | **一間房＝一個資料夾**（`rooms/<roomId>/{room.json,chat.jsonl,art/,files/,runs/}`），身分是 `roomId`；`room.json` 有 `host`／`cast`／`sessions`。舊 `chats/<角色>/<roomId>/` 由 `migrateLayout()` 一次性搬過來。設計：`docs/room-layout.md`；資料庫／向量決策的實測：`docs/storage-benchmark.md` |
+| 儲存 | **一間房＝一個資料夾**（`rooms/<roomId>/{room.json,chat.jsonl,art/,files/,runs/}`），身分是 `roomId`；`room.json` 有 `host`／`cast`／`sessions`。舊 `chats/<角色>/<roomId>/` 由 `migrateLayout()` 一次性搬過來。**2.26 起多一層街**：`<街>/street.json`、`<街>/taverns/<slug>/`、`<街>/.sessions/<id>.json`（綁定指標）。設計：`docs/room-layout.md`、`docs/street-workspace-plan.md`；資料庫／向量決策的實測：`docs/storage-benchmark.md` |
 | **工作樓** | ⏳ **進行中**。2.7.0 有：圖的資料層、執行器（**送訊息真的照圖跑**）、房間頁的「🕸️ 工作樓」畫布（看得到／拖得動／改得了設定）、執行紀錄（`runs/`）、**多人房間**（`room.json` 的 `cast`、一人一則的多說話者氣泡）。還沒做：試跑、run log 檢視、執行高亮、導演與工具節點。設計與分期：**`docs/workflow-plan.md`**（**要動這一塊之前先讀它**）|
 | 酒館 | 一間（使用者自己選的資料夾）|
 | 對話框 | ✅ 模型 chip（顯示名稱 ＋ 思考強度）、選單、全新的房也能選（順手開 session）、等級會收斂。**2.6.43** |
@@ -48,7 +48,7 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 | **記憶** | ✅ **2.17.0**：房間層 `rooms/<room>/memory/*.md`、`source` 對得上 `turns/` 的 `seq`、位置三種（預設 `in-chat`）、共用預算、🧠 記憶分頁；零模型 |
 | **搜尋** | ✅ **2.20.0**：🔍 搜尋分頁（這一間房／整間酒館）、命中列顯示 `seq` 與 snippet、點一下跳到那一則；索引只是 `~/.dsh/cache/dsh-tavern/<酒館>/search/bigram.json`（選用、可丟、過期退回掃描）。**沒有資料庫**。設計：`docs/search-plan.md` |
 | **向量記憶** | ✅ **2.21.0／2.22.0／2.23.0**（選用）：🔎 向量分頁；**預設內建引擎**（字元 n-gram 特徵哈希、純 JS、零依賴、免安裝／免 API）；**神經引擎按才下載**（llama.cpp＋bge-small-zh 到 cache，插件不帶權重）；外部 OpenAI 相容也是選項；對話切 400 字塊、增量建索引（hash 沒變不重算）；agent 在 `agent/pre-step` 用最近幾則檢索後注入（失敗安靜跳過）。索引＝`~/.dsh/cache` 的 manifest＋Float32 檔（**不是資料庫**）。官方做法與設計：`docs/vector-memory-plan.md` |
-| **DSH 工作區** | ✅ **2.14.0**：`tavern.add`／`session.bind`／`tavern.workspace`（新 op，開房間時補登記）三個時機把**酒館資料夾**登記成工作區（`workspaceController.create`，冪等；舊版 DSH 沒這個服務就跳過）。⚠️ 移除酒館**不刪**工作區，只封存 session |
+| **DSH 工作區** | ✅ **2.26.0 改成「一個工作區」**：設定過酒館街之後，`tavern.add`／`tavern.create`／`session.bind`／`tavern.workspace` 登記的都是**街**（不是酒館資料夾），session 的 `cwd` 也是街；`street.setup`／`tavern.move` 會先封存舊 session、刪掉舊工作區登記，再搬資料夾與作廢綁定。沒有設定街的舊安裝維持 2.14.0 的行為（酒館資料夾＝工作區）。⚠️ 移除酒館**不刪**工作區，只封存 session |
 | **preset** | ⚠️ **2.14.1 改路線**：新版 DSH 的 preset 只認**執行中的 `agentPresets` registry**（`~/.dsh/.agent-presets/` 那份檔案不再被掃，症狀是 `Unknown agent preset: dsh-tavern`）。`preset.ensure` 先 `register()`（冪等、只註冊自己那一個 id）再照舊寫檔案（舊版 DSH 還需要它）。`verify.mjs` 仍禁止動 `select`／`defaultId` |
 | 每房設定 | ✅ **2.6.49 才真的生效**（`session.bind` 以前沒轉送 `room`），見 §2.6.49——這一條含工具權限／這一場的指示／生成參數 |
 | composer | ✅ 附件鈕、**工具權限 chip**、檔案路徑、模型 chip、計量環、送出（2.6.50）|
@@ -59,6 +59,42 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 > DSH 骨架、房間內換色 preset、每間店的 `shop.json` 招牌／店面樣式、破框與彩旗、邊框形狀與其他店面元素。設計與理由見
 > `docs/street-storage-plan.md`。還沒做：舊側邊欄對話列的「分支」還沒搬到房間頁。
 > 店面卡（P5）、DSH 配色＋牌坊＋房間換色（P6）與 session 狀態列（P4）都已完成。
+
+### 2.26.0 酒館街＝一個工作區
+
+使用者：「現在每一個酒館都是獨立一個工作區，我想改成一開始就設定一個工作區成為
+酒館街，然後餘下的酒館全部都在同一個位置開，這樣我方便集中管理。」
+
+- **問題的本質在 DSH 那一側**：工作區的判定是 `cwd` **完全相等**
+  （`dsh-workspace`：`attachSession` 直接比字串；沒歸屬的 session 啟動時按 `cwd`
+  自動長一個工作區）。所以「一個工作區」只能靠「所有 session 的 `cwd` 都一樣」，
+  而酒館又必須住在不同資料夾——結論就是：**街是 `cwd`，酒館是街的子資料夾**，
+  再補一份街層綁定讓 Agent 面找回酒館。
+- **新佈局**：`<街>/street.json`＋`<街>/taverns/<slug>/`＋`<街>/.sessions/<id>.json`。
+  名冊（`~/.dsh/taverns.json`）升到 v2：多一個 `street`，每筆酒館多了 `slug`。
+- **新 op**：`street.setup`（第一次設定＋一次搬入）、`tavern.create`（街裡開店，
+  只要名字）、`tavern.move`（把街外的店搬進街）。`tavern.add` 保留＝匯入既有資料夾
+  （**不搬**，卡片標「街外」）。
+- **搬遷**（`street.setup` 的 hooks）：先確認沒有對話在跑 → 封存舊 session →
+  刪掉舊工作區登記 → `rename()` 搬進街（跨磁碟區改成複製＋驗證，原資料夾保留）→
+   作廢綁定（`.sessions/`、`room.json.sessions`、`chat.jsonl` 標頭的
+  `dsh_session_id`）。作廢是必要的：不清的話開房間會拿舊 session 去
+  `sessions.create`，DSH 會把舊資料夾 `mkdir` 回來。
+- **代價要說清楚**：session 的 `cwd` 不可變，舊對話的模型上下文帶不走。
+  對話文字仍在 `chat.jsonl`，但下一次聊天是新的 session（模型不記得搬遷前）。
+  街頁的設定畫面與 `docs/street-workspace-plan.md` 都寫了這件事。
+- **相容**：名冊沒有 `street` 就完全走舊邏輯（`cwd`＝酒館資料夾、工作區＝酒館資料夾）。
+  所以升級本身不會動任何人的資料；搬家是使用者按「設定酒館街」才發生。
+- **順手修掉的一個真 bug**：`resolveCardFile()` 以前**只認 `.json`**，而預設的
+  老闆娘與匯入的卡都是 **PNG 卡**（提示詞住在 `ccv3`）——於是 Agent 面讀不到提示詞，
+  畫面正常但模型只拿到空的人格。現在 `.json` 不存在就退 `.png`，`readCard()`
+  用 `readCardFromPng()` 解（test-agent 8b 釘住）。
+- 測試：`test-registry` 10／10b（街、收養、搬入、街層綁定）、`test-workspace` 13a
+  （搬家作廢）、`test-agent` 8b（街層解析＋PNG 卡）、`smoke` 21（真 HTTP：設定＋
+  全部搬入＋開店＋綁定指標＋匯入後搬進街）、`test-client`（設定畫面／新增表單／
+  街外卡片）。`npm test` 十六套全綠。
+- ⚠️ 宿主半改了：**要重啟 `dsh web`**，再 F5。沒有重啟時街頁只會顯示「讀取失敗」，
+  不會弄壞既有酒館。
 
 ### 2.19.1 這一輪（整合 `origin/main` 的 2.14.1）
 

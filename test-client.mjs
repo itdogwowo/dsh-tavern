@@ -546,10 +546,12 @@ assert.deepEqual([...registerCount.entries()].filter(([, n]) => n > 1), [], '不
 
   exportsObject.__testSeed.street = {
     activeId: 't1',
+    street: { path: 'C:\\Users\\x\\street', name: '酒館街', exists: true },
     cards: [
       {
         id: 't1',
         name: '預設酒館',
+        inStreet: true,
         path: 'C:\\Users\\x\\tavern',
         icon: '',
         exists: true,
@@ -588,6 +590,7 @@ assert.deepEqual([...registerCount.entries()].filter(([, n]) => n > 1), [], '不
         id: 't2',
         name: '鯨落',
         path: 'D:\\酒館\\鯨落',
+        inStreet: true,
         icon: '🍺',
         exists: false,
         scaffolded: false,
@@ -670,12 +673,61 @@ assert.deepEqual([...registerCount.entries()].filter(([, n]) => n > 1), [], '不
   const tab = renderComponent(TavernStreetTab, {})
   assert.ok(flatten(tab).includes('預設酒館'), '插件分頁要畫同一條街')
 
-  // 空街：一顆「開第一間酒館」的入口。
-  exportsObject.__testSeed.street = { activeId: '', cards: [] }
+  // 空街（街已設定）：一顆「開第一間酒館」的入口。
+  exportsObject.__testSeed.street = {
+    activeId: '',
+    cards: [],
+    street: { path: 'C:\\Users\\x\\street', name: '酒館街', exists: true },
+  }
   reactImpl.resetHooks()
   const empty = flatten(renderPage())
   assert.ok(empty.includes('這條街還沒有酒館'), '空街要有空狀態')
   assert.ok(empty.includes('開第一間酒館'), '空街要有新增入口')
+
+  // 2.26：沒有設定街 → 整頁換成「第一次設定」，並說清楚搬遷的代價。
+  assert.match(source, /rpc\('street\.setup'/, '第一次設定街要走 street.setup')
+  assert.match(source, /rpc\('tavern\.create'/, '街裡開新酒館要走 tavern.create（不必再選資料夾）')
+  assert.match(source, /rpc\('tavern\.move'/, '街外的卡片要走 tavern.move')
+  exportsObject.__testSeed.street = {
+    activeId: '',
+    cards: [{ id: 't1', name: '舊酒館', path: 'D:\\舊', exists: true, counts: {}, rooms: [] }],
+    street: null,
+  }
+  reactImpl.resetHooks()
+  const setupTree = renderPage()
+  const setupText = flatten(setupTree)
+  assert.ok(setupText.includes('先設定酒館街'), '沒有街時要顯示第一次設定：' + setupText.slice(0, 120))
+  assert.ok(setupText.includes('選一個資料夾當酒館街'), '要有一顆選資料夾的按鈕')
+  assert.ok(setupText.includes('1 間酒館會搬進這條街'), '要說清楚會搬幾間')
+  assert.ok(setupText.includes('模型不會記得'), '要說清楚舊 session 的代價')
+  assert.equal(
+    collect(setupTree, (el) => el.type === 'button' && flatten(el).includes('新增酒館')).length,
+    0,
+    '還沒設定街時不給「新增酒館」',
+  )
+
+  // 街外的酒館：卡片要標「街外」，而且有一顆「搬進街」。
+  exportsObject.__testSeed.street = {
+    activeId: 't1',
+    street: { path: 'C:\\Users\\x\\street', name: '酒館街', exists: true },
+    cards: [{ id: 't1', name: '街外店', path: 'D:\\舊\\店', exists: true, inStreet: false, counts: {}, rooms: [] }],
+  }
+  const rpcSeen = []
+  exportsObject.__setRpc((op, args) => {
+    rpcSeen.push({ op: op, args: args })
+    return Promise.resolve({ street: null, cards: [], taverns: [], activeId: '' })
+  })
+  reactImpl.resetHooks()
+  const externalTree = renderPage()
+  assert.ok(flatten(externalTree).includes('街外'), '街外的卡片要說出來')
+  const moveButtons = collect(externalTree, (el) => el.type === 'button' && flatten(el) === '搬進街')
+  assert.equal(moveButtons.length, 1, '街外的卡片要有「搬進街」')
+  moveButtons[0].props.onClick()
+  assert.equal(
+    rpcSeen.some((one) => one.op === 'tavern.move'),
+    true,
+    '按了要送 tavern.move',
+  )
 
   exportsObject.__testSeed.street = null
   reactImpl.resetHooks()

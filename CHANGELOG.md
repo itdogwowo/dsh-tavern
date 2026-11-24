@@ -2,6 +2,45 @@
 
 版本號照 [Semantic Versioning](https://semver.org/lang/zh-TW/)。
 
+## 2.26.0 — 酒館街＝一個工作區
+
+使用者的要求：
+
+> 現在每一個酒館都是獨立一個工作區，我現在想修改為一開始就設定一個工作區成為酒館街，
+> 然後餘下的酒館全部都在同一個位置開，這樣我方便集中管理。
+
+- **街是一個資料夾，也是唯一的工作區**：第一次使用時用資料夾選擇器選一個資料夾當
+  「酒館街」，所有酒館住在 `<街>/taverns/<slug>/`，所有酒館 session 的 `cwd` 都是街
+  ——DSH 的側邊欄只剩一個分組。原因：DSH 的工作區判定是 `cwd` **完全相等**，
+  子資料夾不會自動歸屬（見 `docs/street-workspace-plan.md`）。
+- **街層綁定**：`<街>/.sessions/<sessionId>.json` 記 `{ tavern, character, room, chat }`；
+  Agent 面（`resolveBinding`）先讀它，再讀酒館自己那一份（真相）。解綁／刪房／
+  搬家都會一起收掉指標。
+- **新 op**：`street.setup`（設定街＋把名冊上還在街外的酒館一次搬入）、
+  `tavern.create`（在街裡開一間，只要名字）、`tavern.move`（把「街外」的店搬進街）。
+  `tavern.add` 變成「匯入既有資料夾」（不搬；卡片標「街外」）。
+- **搬遷會作廢舊綁定**：搬之前先確認沒有對話在跑、封存舊 session、刪掉舊的 DSH
+  工作區登記，搬完把 `.sessions/`、`room.json.sessions`、`chat.jsonl` 標頭的
+  `dsh_session_id` 全部清掉（不清的話開房會把舊資料夾 `mkdir` 回來）。
+  跨磁碟區時改成「複製＋驗證」，原資料夾保留、不刪使用者的東西。
+  代價：舊對話的模型上下文不能跟著搬家（`cwd` 不可變）——對話文字仍在，
+  下一次聊天用新 session。UI 與文件都寫明了。
+- **名冊 v2**：`~/.dsh/taverns.json` 多 `street`、每筆酒館多 `slug`。沒有 `street`
+  的舊名冊＝完全走舊行為（酒館資料夾＝工作區），升級不會動任何資料。
+- **順手修**：`resolveCardFile()` 以前只認 `characters/<id>.json`，而預設老闆娘與
+  匯入的卡都是 **PNG 卡**（提示詞在 `ccv3`）——Agent 面因此讀不到提示詞。
+  現在 `.json` 不在就退 `.png`，`readCard()` 用 `readCardFromPng()` 解。
+- 測試：`test-registry` 10／10b、`test-workspace` 13a、`test-agent` 8b、
+  `smoke` 21、`test-client`（設定畫面／新增酒館表單／街外卡片／搬進街）。
+  `npm test` **十六套全綠**。
+- 文件：新增 `docs/street-workspace-plan.md`；`docs/plan.md` §2.26.0、
+  `docs/storage-layout.md`、README 同步。
+
+⚠️ 宿主半（`lib/index.js`、`lib/registry.js`、`lib/workspace.js`、`lib/agent.js`）
+改了：**要重啟 `dsh web`**，再 F5。沒重啟時街頁會顯示讀取失敗，既有酒館不受影響。
+
+---
+
 ## 未發布 — 儲存與檢索的實測（只有文件與基準腳本）
 
 - 新增 `bench/storage-bench.mjs`＋`docs/storage-benchmark.md`：在宿主 Node 24.21.0

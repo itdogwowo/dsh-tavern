@@ -174,6 +174,24 @@ DSH 自己的工具是掛在 preset 裡的，但**第三方插件可能把工具
 **偏離 ST 的地方一定要在程式碼裡寫出理由**（例：`matchWholeWords` 對中文無效，
 見 §9.1）。照抄一個對中文壞掉的規則，比不實作更糟——因為它會**默默地**出錯。
 
+### R14 — 一個工作區：session 的 `cwd` 是街，酒館靠街層綁定找回
+
+DSH 的工作區判定是 **`cwd` 完全相等**（`Workspace.attachSession` 直接比字串；
+沒有歸屬的 session 在啟動時按 `cwd` 自動長一個工作區）。所以：
+
+- 設定過酒館街之後，**所有酒館 session 的 `cwd` 都是街**（`<街>`），
+  酒館是 `<街>/taverns/<slug>/`。不要改成「每個酒館用自己的資料夾當 `cwd`」——
+  那會讓側邊欄回到一間酒館一個分組，正是 2.26.0 要收掉的東西。
+- 因此 `cwd` 不再能認出「哪一間酒館」：**街層綁定**
+  `<街>/.sessions/<sessionId>.json`（`{ tavern }` 或街外的 `{ tavernPath }`）
+  是 Agent 面的第一個讀取點，酒館自己的 `.sessions/` 才是真相。
+- **搬酒館＝作廢 session**：舊 `cwd` 會消失，所以搬之前先確認沒有對話在跑、
+  封存舊 session、刪掉舊工作區登記；搬完清掉 `.sessions/`、`room.json.sessions`、
+  `chat.jsonl` 標頭的 `dsh_session_id`。少清一項，開房間就會把舊資料夾
+  `mkdir` 回來，而且 Agent 面找不到角色卡。
+- **沒有設定街就完全走舊行為**（`cwd`＝酒館資料夾、工作區＝酒館資料夾）。
+  這是「升級不動任何人的資料」的實作方式，不要為了統一而強制遷移。
+
 ---
 
 ## 3. 範例：照著抄
@@ -364,8 +382,9 @@ assert.equal(source.includes("'connection'"), false)
 | R11 讀不到回空的 | `test-agent.mjs` §5／§8／§9 | ✅ |
 | R12 遮蔽全域工具 | `test-agent.mjs` §7 ＋ 實測 | ✅ |
 | R13 世界書只做「標準」等級 | `test-worldbook.mjs` §3（四種 selectiveLogic） | ✅ |
+| R14 一個工作區（`cwd`＝街、街層綁定） | `smoke.mjs` §21 ＋ `test-agent.mjs` §8b ＋ `test-workspace.mjs` §13a | ✅ |
 
-**十二條全部有測試。** 下一個工作包是 UI（`redesign.md` §4 的分區；現在是**五個**：
+**十三條全部有測試。** 下一個工作包是 UI（`redesign.md` §4 的分區；現在是**五個**：
 🏠 大廳／💬 包廂／🎭 卡司／📖 藏書／⚙️ 設定）。
 
 ---

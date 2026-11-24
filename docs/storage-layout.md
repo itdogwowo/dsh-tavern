@@ -1,3 +1,9 @@
+> **2.26.0 更新（2026-11-18）**：多一層**酒館街**。使用者選的那個資料夾是
+> `<街>`（也是唯一一個 DSH 工作區），酒館住 `<街>/taverns/<slug>/`，結構完全不變；
+> 街那層只有 `street.json` 與 `.sessions/<sessionId>.json`（綁定指標）。
+> 所有酒館 session 的 `cwd` 是街，Agent 面靠指標找回酒館。
+> 設計與搬遷規則：`docs/street-workspace-plan.md`。
+
 > **2.16.0 更新（2026-11-13）**：`rooms/<roomId>/` 底下多了
 > `turns/`（每句一檔，**投影**；`chat.jsonl` 仍是真相）與 `memory/`（記憶條目，
 > 一條一個 `.md`，是使用者／外面的 agent 寫的真相）。見 `docs/turns-memory-plan.md`。

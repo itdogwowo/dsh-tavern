@@ -1105,6 +1105,35 @@ try {
     console.log('13. 對話 ↔ session 對照表 OK — 綁定／解綁／重建／路徑防護／壞檔容錯')
   }
 
+  /* ------------------- 13a. 搬家：resetSessions 作廢綁定（2.26） -------------- */
+
+  {
+    const street = join(root, 'street-move')
+    const tavern = join(street, 'taverns', '搬走店')
+    await mkdir(join(street, '.sessions'), { recursive: true })
+    await writeFile(join(street, 'street.json'), JSON.stringify({ version: 1, layout: 1, name: '街' }))
+    const ws = new TavernWorkspace(tavern, { street })
+    await ws.ensure()
+    const made = await ws.createRoom('老闆娘', '搬家前')
+    const SID = 'session-reset-0000-1111-2222'
+    await ws.bindSession(SID, { character: '老闆娘', room: made.room, chat: '搬家前' })
+    await ws.stampChatSessionId('老闆娘', made.room, SID)
+
+    // 搬家的那一刻：作廢所有綁定（舊 cwd 已經沒了）。
+    const ids = await ws.resetSessions()
+    assert.deepEqual(ids, [SID], '要回報有哪些 session 被作廢')
+    assert.equal(await ws.readSession(SID), null, '酒館那份綁定要收掉')
+    assert.equal(existsSync(join(street, '.sessions', SID + '.json')), false, '街那層的指標也要收掉')
+    const room = await ws.readRoom('老闆娘', made.room)
+    assert.deepEqual(room.sessions, {}, '房間那一側的 session 清單要清空')
+    assert.equal(await ws.readChatSessionId('老闆娘', made.room), null, '對話檔標頭也要拿掉（不然重建會復活）')
+    // 對話文字不能少。
+    const messages = await ws.readRoomMessages('老闆娘', made.room)
+    assert.equal(messages.length, 0, '沒有訊息，但檔案還在（標頭是唯一一行）')
+    assert.equal(existsSync(join(tavern, 'rooms', made.room, 'chat.jsonl')), true)
+    console.log('13a. 搬家作廢 OK — 綁定／街層指標／房間清單／標頭都收掉，對話檔留著')
+  }
+
   /* ------------------- 13b. 房間那一側的 session 清單 ---------------------- */
 
   {
