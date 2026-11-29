@@ -15,7 +15,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const { renderCard, readCard, apply, inject, AGENT_BUILD, __clearCache, resolveBinding, resolveCardFile, TOOL_LEVELS, renderDirectiveFor } =
+const { renderCard, readCard, apply, inject, AGENT_BUILD, __clearCache, resolveBinding, resolveCardFile, TOOL_LEVELS, renderDirectiveFor, renderSystemCard, isSystemRole } =
   await import('./lib/agent.js')
 
 const { STOP_PRESET } = await import('./lib/samplers.js')
@@ -618,6 +618,130 @@ console.log('1. 匯出 OK — build =', AGENT_BUILD)
 
   rmSync(dir, { recursive: true, force: true })
   console.log('9. 世界書注入 OK — constant＋關鍵字命中、拒絕時不插手、沒有綁定就放行')
+}
+
+/* ------------- 2.27：角色狀態與房間圖在 pre-step 注入、合成角色系統卡 ------------- */
+
+{
+  __clearCache()
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-tavern-state-agent-'))
+  const root = join(dir, '酒館')
+  const SID = 'session-state-0000-1111-2222-333344445555'
+  const SID_SYS = 'session-sys-0000-1111-2222-333344445555'
+
+  mkdirSync(join(root, 'characters'), { recursive: true })
+  mkdirSync(join(root, 'rooms', 'night', 'art'), { recursive: true })
+  mkdirSync(join(root, '.sessions'), { recursive: true })
+  writeFileSync(join(root, 'characters', '老闆娘.json'), JSON.stringify({ name: '老闆娘', description: '店主。' }))
+  writeFileSync(
+    join(root, 'rooms', 'night', 'state.json'),
+    JSON.stringify({
+      scene: { location: '酒館大廳', tension: 0.4 },
+      characters: { 老闆娘: { mood: '警戒', intent: '試探這個人知道多少', trust: 0.3 } },
+    }),
+  )
+  // 檔案的內容不重要（agent 只列檔名與 notes），存在就好。
+  writeFileSync(join(root, 'rooms', 'night', 'art', '雨夜.png'), 'x')
+  writeFileSync(join(root, 'rooms', 'night', 'art', 'notes.json'), JSON.stringify({ '雨夜.png': '雨夜的酒館' }))
+  writeFileSync(
+    join(root, 'rooms', 'night', 'game.json'),
+    JSON.stringify({
+      items: { 鐵劍: { slot: 'weapon', mods: { atk: 2 } } },
+      characters: {
+        老闆娘: {
+          base: { maxHp: 20, hp: 18, atk: 5, def: 3 },
+          equipment: { weapon: '鐵劍' },
+          inventory: { 治療藥水: 2 },
+        },
+      },
+    }),
+  )
+  writeFileSync(
+    join(root, '.sessions', `${SID}.json`),
+    JSON.stringify({ sessionId: SID, character: '老闆娘', room: 'night', chat: '夜晚' }),
+  )
+  writeFileSync(
+    join(root, '.sessions', `${SID_SYS}.json`),
+    JSON.stringify({ sessionId: SID_SYS, character: '__judge__', room: 'night', chat: '夜晚' }),
+  )
+
+  const listeners = new Map()
+  const ctx = {
+    effect: (fn) => fn(),
+    systemPrompt: {
+      variable: () => () => {},
+      section: () => () => {},
+      suppressRuntimeContext: () => () => {},
+    },
+    inject: () => ({ then: () => {} }),
+    on(event, listener) {
+      listeners.set(event, listener)
+      return () => {}
+    },
+  }
+  apply(ctx, { card: '', user: '阿明' })
+  const preStep = listeners.get('agent/pre-step')
+  const payloadFor = (sessionId, text) => ({
+    agent: { id: sessionId, session: { header: { cwd: root } } },
+    messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } }],
+    turn: 1,
+    step: 1,
+    signal: undefined,
+  })
+  const enter = (messages) => async () => ({ kind: 'enter', messages })
+
+  // ① 人物卡角色：自己的狀態 ＋ 房間圖清單都要接在最新訊息前面
+  const onePayload = payloadFor(SID, '今天怎麼樣？')
+  const one = await preStep(onePayload, enter(onePayload.messages))
+  assert.equal(one.kind, 'enter')
+  const injected = one.messages[0].content[0].text
+  assert.ok(injected.includes('# 你現在的狀態'), '角色要看得到自己的狀態：' + injected)
+  assert.ok(injected.includes('心情：警戒'), '狀態的值要進來')
+  assert.ok(injected.includes('雨夜.png'), '房間圖清單要進來（模型才知道可以放哪張）')
+  assert.ok(injected.includes('雨夜的酒館'), 'notes.json 的描述要一起給模型')
+  assert.ok(injected.includes('[[img:檔名]]'), '要告訴模型怎麼放圖')
+  assert.ok(injected.includes('由你自己判斷'), '要讓模型自己判斷適不適合放圖（而不是每句都放）')
+  assert.ok(injected.includes('# 你的裝備與數值'), '角色要看得到自己的裝備／數值：' + injected)
+  assert.ok(injected.includes('攻擊：7'), '派生值要算進去（5 ＋ 鐵劍 2）')
+  assert.ok(injected.includes('武器：鐵劍'), '裝備欄要進來')
+  assert.equal(one.messages[0].content[1].text, '今天怎麼樣？', '使用者的話仍然在後面')
+
+  // ② 合成角色（裁定者）：**不注入「你自己的狀態」**，但房間圖清單還是要（它會寫敘事）
+  const sysPayload = payloadFor(SID_SYS, '這一輪')
+  const sys = await preStep(sysPayload, enter(sysPayload.messages))
+  const sysInjected = sys.messages[0].content[0].text
+  assert.equal(sysInjected.includes('# 你現在的狀態'), false, '合成角色沒有「自己的角色狀態」')
+  assert.equal(sysInjected.includes('# 你的裝備與數值'), false, '合成角色也沒有「自己的裝備與數值」')
+  assert.ok(sysInjected.includes('雨夜.png'), '但房間圖清單仍然要（裁定者會用到）')
+
+  // ③ 合成角色的系統卡：不是空白，也不是某張人物卡
+  assert.equal(isSystemRole('__judge__'), true)
+  assert.equal(isSystemRole('老闆娘'), false)
+  const systemText = renderSystemCard('阿明')
+  assert.ok(systemText.includes('系統角色'), '內建系統卡要說自己是系統角色：' + systemText.slice(0, 120))
+  assert.equal(systemText.includes('Write 角色'), false, '不可以落回一般角色的預設主提示')
+
+  let cardText = ''
+  const ctx2 = {
+    effect: (fn) => fn(),
+    systemPrompt: {
+      variable: (_name, fn) => {
+        cardText = fn({ agent: { id: SID_SYS, session: { header: { cwd: root } } } })
+        return () => {}
+      },
+      section: () => () => {},
+      suppressRuntimeContext: () => () => {},
+    },
+    inject: () => ({ then: () => {} }),
+    on: () => () => {},
+  }
+  __clearCache()
+  apply(ctx2, { card: '', user: '阿明' })
+  assert.ok(cardText.includes('系統角色'), '系統提示要換成內建系統卡（不是空白）')
+  assert.equal(cardText.includes('店主。'), false, '合成角色不可以讀到某張人物卡的內容')
+
+  rmSync(dir, { recursive: true, force: true })
+  console.log('9a. 角色狀態與房間圖 OK — pre-step 注入自己的狀態＋圖清單；合成角色用內建系統卡')
 }
 
 /* ------------------- 跨輪掃描：scanDepth 真的接到歷史（2.18）---------------- */

@@ -31,15 +31,15 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 
 | | |
 |---|---|
-| 版本 | **2.26.0**（**酒館街＝一個工作區**：第一次設定選一個資料夾當街，所有酒館住 `<街>/taverns/<slug>/`，所有 session 的 `cwd` 都是街——DSH 側邊欄只剩一個分組；既有酒館設定時一次搬入，舊 session 封存。設計見 `docs/street-workspace-plan.md`）。2.25.0（**神經模型可選** small／base／large，全 DSH 共用；換模型＝下載另一檔＋索引重建）。2.24.0（**向量設定層級歸位**：引擎／來源／神經下載搬到 ⚙️ 設定（酒館層），房間分頁只留索引）。2.23.0（**神經引擎改為「按才下載」**：`lib/neural.js` 下載 llama.cpp runtime＋bge-small-zh 到 `~/.dsh/cache`（不進插件包）、本機 `/v1/embeddings`；內建引擎仍是預設）。2.22.0（**向量引擎改成內建**：`builtin-hash-v1` 字元 n-gram 特徵哈希、純 JS、零依賴、免安裝／免 API；外部 OpenAI 相容仍是選項。移除 2.21.1 的 companion 插件——使用者要求單一插件自己具備）。2.21.0（**向量記憶**：`lib/vector.js`＋🔎 向量分頁；embedding 外接（OpenAI 相容）、索引只是 cache、agent 在 `pre-step` 注入檢索片段；設計見 `docs/vector-memory-plan.md`）。2.20.0（**跨房搜尋**：`lib/search.js`＋🔍 搜尋分頁；掃描優先、bigram 索引只住快取（實測見 `docs/storage-benchmark.md`、設計見 `docs/search-plan.md`）。2.19.1（整合 `origin/main` 的 **2.14.1**：模型選單可以捲了；preset 沿用 2.15.0 的 `agentPresets` 名冊註冊。2.19.0 是**世界書補完**：`scanDepth`／`probability`／遞迴掃描；2.18.0 是**回覆格式可以控制了**：標記／引號／括號編輯器＋房間層只蓋模式；2.17.0 是**記憶管理器 v1**：房間層 `memory/*.md`、來源、位置與預算、🧠 記憶分頁；2.16.0 是**每句一檔投影 `rooms/<room>/turns/`**；2.15.0 是 **preset 改成註冊進 DSH 的 `agentPresets` 名冊**。2.14.0 是酒館資料夾＝DSH 工作區。**push 一律要先問使用者** |
+| 版本 | **2.29.0**（**工作流＝總控台**：🪞 狀態與 🎒 裝備併進 🕸️ 工作樓右側面板，節點卡顯示心情／HP／ATK；獨立分頁移除，分頁回到 9 個）。2.28.0（**裝備與數值**：`rooms/<room>/game.json`（物品目錄＋角色 base／裝備／背包／回合效果）、派生值、穿脫守恆、`game` 節點（不呼叫模型）與 🎒 裝備分頁；設計見 `docs/game-plan.md`）。2.27.0（**群像工作樓**：角色狀態 `rooms/<room>/state.json` ＋ 🪞 狀態分頁；房間圖 `[[img:檔名]]`；工作樓新增 `discuss`（多輪交談）／`judge`（裁定）／`system`（系統角色）／`image`（房間圖）與 `output` 的「一張卡」；設計見 `docs/ensemble-plan.md`）。2.26.1（**酒館街的位置由使用者設定**：第一次是「路徑輸入＋瀏覽＋開始」的表單，標題列永遠有「換位置」；形狀照 `dsh-whim`。2.26.0 是**酒館街＝一個工作區**：第一次設定選一個資料夾當街，所有酒館住 `<街>/taverns/<slug>/`，所有 session 的 `cwd` 都是街——DSH 側邊欄只剩一個分組；既有酒館設定時一次搬入，舊 session 封存。設計見 `docs/street-workspace-plan.md`）。2.25.0（**神經模型可選** small／base／large，全 DSH 共用；換模型＝下載另一檔＋索引重建）。2.24.0（**向量設定層級歸位**：引擎／來源／神經下載搬到 ⚙️ 設定（酒館層），房間分頁只留索引）。2.23.0（**神經引擎改為「按才下載」**：`lib/neural.js` 下載 llama.cpp runtime＋bge-small-zh 到 `~/.dsh/cache`（不進插件包）、本機 `/v1/embeddings`；內建引擎仍是預設）。2.22.0（**向量引擎改成內建**：`builtin-hash-v1` 字元 n-gram 特徵哈希、純 JS、零依賴、免安裝／免 API；外部 OpenAI 相容仍是選項。移除 2.21.1 的 companion 插件——使用者要求單一插件自己具備）。2.21.0（**向量記憶**：`lib/vector.js`＋🔎 向量分頁；embedding 外接（OpenAI 相容）、索引只是 cache、agent 在 `pre-step` 注入檢索片段；設計見 `docs/vector-memory-plan.md`）。2.20.0（**跨房搜尋**：`lib/search.js`＋🔍 搜尋分頁；掃描優先、bigram 索引只住快取（實測見 `docs/storage-benchmark.md`、設計見 `docs/search-plan.md`）。2.19.1（整合 `origin/main` 的 **2.14.1**：模型選單可以捲了；preset 沿用 2.15.0 的 `agentPresets` 名冊註冊。2.19.0 是**世界書補完**：`scanDepth`／`probability`／遞迴掃描；2.18.0 是**回覆格式可以控制了**：標記／引號／括號編輯器＋房間層只蓋模式；2.17.0 是**記憶管理器 v1**：房間層 `memory/*.md`、來源、位置與預算、🧠 記憶分頁；2.16.0 是**每句一檔投影 `rooms/<room>/turns/`**；2.15.0 是 **preset 改成註冊進 DSH 的 `agentPresets` 名冊**。2.14.0 是酒館資料夾＝DSH 工作區。**push 一律要先問使用者** |
 | 測試 | `npm test` **十六套全綠**（`verify` / `test-pngcard` / `test-worldbook` / `test-agent` / `test-preset` / `test-samplers` / `test-render` / **`test-memory`** / **`test-search`** / **`test-vector`** / **`test-neural`** / **`test-workflow`** / `smoke` / `test-workspace` / `test-registry` / `test-client`）|
 | 架構 | **三個面全部實作完成**：宿主半、瀏覽器半、**Agent 面** |
 | 規範 | 12 條（R1–R13），**每一條都有測試釘住** |
 | 真聊天 | ✅ 打通了；逐字串流、寫回 `.jsonl`、思考列、換角色換卡都實測過 |
 | 安裝 | ✅ `link:` 指回工作區（改工作區＝改插件）。**macOS 這台** |
-| UI | **街**＝`main:tavern-street`（牌坊＋左右店面＋中間路面；街骨架 **DSH 原生配色**、店面吃該酒館 `theme.json`；可捲動）＋插件頁的 `plugins.tab` 分頁；**燈籠**（`sidebar.panellist`，id `tavern-street`）是捷徑。側邊欄**不再接管工作區**。酒館頁五個分區：🏠 大廳／💬 包廂／🎭 卡司／📖 藏書／**⚙️ 設定**；對話頁七個分頁：💬 對話／🖼️ 插圖／⚙️ 房間（含**🎨 外觀 preset**）／**📖 藏書**／**🧠 記憶**／**🕸️ 工作樓**／📄 檔案 |
-| 儲存 | **一間房＝一個資料夾**（`rooms/<roomId>/{room.json,chat.jsonl,art/,files/,runs/}`），身分是 `roomId`；`room.json` 有 `host`／`cast`／`sessions`。舊 `chats/<角色>/<roomId>/` 由 `migrateLayout()` 一次性搬過來。**2.26 起多一層街**：`<街>/street.json`、`<街>/taverns/<slug>/`、`<街>/.sessions/<id>.json`（綁定指標）。設計：`docs/room-layout.md`、`docs/street-workspace-plan.md`；資料庫／向量決策的實測：`docs/storage-benchmark.md` |
-| **工作樓** | ⏳ **進行中**。2.7.0 有：圖的資料層、執行器（**送訊息真的照圖跑**）、房間頁的「🕸️ 工作樓」畫布（看得到／拖得動／改得了設定）、執行紀錄（`runs/`）、**多人房間**（`room.json` 的 `cast`、一人一則的多說話者氣泡）。還沒做：試跑、run log 檢視、執行高亮、導演與工具節點。設計與分期：**`docs/workflow-plan.md`**（**要動這一塊之前先讀它**）|
+| UI | **街**＝`main:tavern-street`（牌坊＋左右店面＋中間路面；街骨架 **DSH 原生配色**、店面吃該酒館 `theme.json`；可捲動）＋插件頁的 `plugins.tab` 分頁；**燈籠**（`sidebar.panellist`，id `tavern-street`）是捷徑。側邊欄**不再接管工作區**。酒館頁五個分區：🏠 大廳／💬 包廂／🎭 卡司／📖 藏書／**⚙️ 設定**；對話頁九個分頁：💬 對話／🖼️ 插圖／⚙️ 房間（含**🎨 外觀 preset**）／📖 藏書／🧠 記憶／🔎 向量／🔍 搜尋／**🕸️ 工作樓（總控台：狀態＋裝備也在此）**／📄 檔案 |
+| 儲存 | **一間房＝一個資料夾**（`rooms/<roomId>/{room.json,state.json,game.json,chat.jsonl,art/,files/,runs/}`），身分是 `roomId`；`room.json` 有 `host`／`cast`／`sessions`。舊 `chats/<角色>/<roomId>/` 由 `migrateLayout()` 一次性搬過來。**2.26 起多一層街**：`<街>/street.json`、`<街>/taverns/<slug>/`、`<街>/.sessions/<id>.json`（綁定指標）。設計：`docs/room-layout.md`、`docs/street-workspace-plan.md`；資料庫／向量決策的實測：`docs/storage-benchmark.md` |
+| **工作樓** | ✅ **2.27.0 的形狀**：圖的資料層、執行器（送訊息真的照圖跑）、畫布（拖拉／拉線／設定／存檔）、執行紀錄（`runs/`）、多人房間（`cast`）、**`discuss` 多輪交談**、**`judge` 裁定**、**`game` 裝備與數值**、**`system` 系統角色**、**`image` 房間圖**、`output` 的 **`card` 一張卡**。還沒做：試跑（跑給你看、不寫紀錄）、run log 檢視、執行高亮、工具節點。設計：`docs/workflow-plan.md`（圖的合約）＋ **`docs/ensemble-plan.md`**（2.27 的群像層）|
 | 酒館 | 一間（使用者自己選的資料夾）|
 | 對話框 | ✅ 模型 chip（顯示名稱 ＋ 思考強度）、選單、全新的房也能選（順手開 session）、等級會收斂。**2.6.43** |
 | op 命名 | ✅ **只有 `room.*`**（`chat.*` 那六個相容 op 在 2.6.46 拆掉了）|
@@ -59,6 +59,57 @@ DSH 有能力但沒有角色扮演的前台。這個插件是把兩邊接起來�
 > DSH 骨架、房間內換色 preset、每間店的 `shop.json` 招牌／店面樣式、破框與彩旗、邊框形狀與其他店面元素。設計與理由見
 > `docs/street-storage-plan.md`。還沒做：舊側邊欄對話列的「分支」還沒搬到房間頁。
 > 店面卡（P5）、DSH 配色＋牌坊＋房間換色（P6）與 session 狀態列（P4）都已完成。
+
+### 2.29.0 工作流＝總控台（狀態與裝備併進工作流 UI）
+
+使用者要的是「小數據庫的 UI 應該在工作流裡，而不是獨立分頁；工作流應該是
+功能最豐富的反映，會看見人物的各種狀態」。落地成：
+
+- **資料不變**：`state.json`＋`game.json` 仍是那一份「小數據庫」；動的是 UI 位置，
+  不引入真正的資料庫引擎（零執行期依賴不變）。
+- **工作流頁新增**：上方「本房一覽」（場景＋成員 chips）、節點卡 live chips
+  （心情／HP／ATK）、右側面板＝節點設定＋角色一覽＋狀態欄＋裝備欄。
+- **移除分頁**：對話頁拿掉 🪞 狀態、🎒 裝備（回到 9 個）；`RoomStatePane`／
+  `RoomGamePane` 拆成工作流面板內的區塊。
+- 儲存狀態走 `state.write`、穿脫／使用走 `game.apply`，用回傳值即時重繪。
+- 測試：`test-client` 14c（9 分頁）、14u（總控台）；移除 14s／14t。
+  16 套全綠。
+
+### 2.28.0 裝備與數值（工作流裡的遊戲層）
+
+使用者要的是「建立一個複雜一點的工作流，例如裝備系統，讓它觸發數值加減，
+減低上下文丟失、豐富玩法」。落地成：
+
+- **`rooms/<room>/game.json`**：物品目錄（槽位／mods／消耗品效果）＋角色
+  基礎值／裝備／背包／回合效果。派生值每次由 `base ＋ 裝備 mods` 算出來，
+  不落地，所以脫裝備一定還原；`hp` 夾在 `maxHp`、`gold` 不下負。
+- **`game` 節點**（2.28）：`read／equip／unequip／add／use／adjust／check／turn`，
+  **不呼叫模型**；複雜流程串多顆。失敗的動作會計入 failed，但下游仍拿到
+  「失敗：…」文字。
+- **Agent 注入**：角色每一輪讀到自己的裝備／數值摘要，不需要靠上下文記住。
+- **🎒 裝備分頁**：派生值、穿脫、使用消耗品、回合效果。
+- 示範房「裝備測試」＋工作流 `workflows/裝備與判定.json`：
+  `turn → equip 鐵劍 → check atk DC 10 → judge → output(card)`。
+- 測試：`test-workflow` 6h、`test-client` 9l／14t、`test-agent` 9a、`smoke` 11l。
+
+### 2.27.0 群像工作樓（角色狀態、多輪、裁定、房間圖、一張卡）
+
+使用者要的是「不同角色有不同狀態與想法 → 對使用者輸入作出反應 → 中間裁定
+與參數調整 → 最後統一輸出」。落地成四層：
+
+- **狀態**：`rooms/<room>/state.json`（場景＋每個角色的心情／打算／劇情方向／
+  信任／flags）。Agent 面在 `pre-step` 把「這個角色現在的狀態」接在最新訊息
+  前面（不進系統提示，避免 KV 快取前綴每輪失效）；🪞 狀態分頁可以手改。
+- **房間圖**：🖼️ 插圖那一份就是圖庫；模型用 `[[img:檔名]]` 放進回覆，
+  渲染期才解析（原文照存）。`image` 節點可以指定或自動挑一張。
+- **多輪與裁定**：`discuss` 讓 N 個角色 × R 輪輪流發言（後講的人看得到
+  先講的人；內心只有裁定者看得到）。`judge` 讀所有人的內心與狀態、裁定
+  實際發生什麼、寫出敘事，並把 `[[state]]` 寫回狀態檔。
+- **統一輸出**：`output` 的 `card` 模式＝一則訊息、一張卡、裡面是所有人的
+  最後發言；`text` 仍然是一份可讀純文字（匯出／ST／搜尋都讀得懂）。
+
+沒加新節點的房間行為與 2.26 一字不差。測試：`test-workflow` 6e–6g、
+`test-client` 9g–9k／14q–14s、`test-agent` 9b、`smoke` 11l。
 
 ### 2.26.0 酒館街＝一個工作區
 
@@ -902,7 +953,7 @@ itemPosition(index) = index * TURN_SPACING_PX
 > 附件在 **2.6.42**（見 §2 與 `CHANGELOG.md`）。重複的那一份已刪掉。
 
 ```
-lib/index.js       宿主半（Node）。51 個 rpc op ＋ **四條** HTTP 路由（rpc／插圖／PNG 卡／附件）。
+lib/index.js       宿主半（Node）。89 個 rpc op ＋ **四條** HTTP 路由（rpc／插圖／PNG 卡／附件）。
                    ⚠️ 在 dsh web 的啟動路徑上——壞了整個 DSH 開不起來。inject 只有 webServer
 lib/client.js      瀏覽器半。全部 UI。是手寫的 __ModuleLoader__ bundle，不是 ESM、沒有 JSX
 lib/agent.js       Agent 面（新）。只在 preset 裡跑。動態系統提示 ＋ 世界書 ＋ 工具遮罩
@@ -919,6 +970,10 @@ lib/samplers.js    生成參數（temperature／maxTokens／**stop＋它的開�
                    驗證、正規化、「房間蓋過酒館」。三個呼叫端共用（`workspace.js` 寫入時驗、
                    `agent.js` 每一輪算、`client.js` 顯示）——抄三份就會出現
                    「面板顯示 0.8、實際送 0.7」。⚠️ **沒有 top_p，那是刻意的**
+lib/state.js       **這一場的狀態**（2.27）：`state.json` 的清洗、狀態簡述（角色／裁定者）、
+                   `[[state]]` 區塊解析與套用。純函式、零 import；宿主半與 Agent 面共用
+lib/game.js        **裝備與數值**（2.28）：`game.json` 的清洗、派生值、穿脫／背包守恆、
+                   加減／判定／回合效果。純函式、零 import；工作流與 Agent 共用
 lib/render.js      **回覆格式**（新，2.6.57）：`render.json` 的正規化、三種模式
                    （plain／marked／structured）、**格式指令的文字**（＝提示詞）、
                    以及 `choices`／`rows` 的解析小工具。純函式、零 import。

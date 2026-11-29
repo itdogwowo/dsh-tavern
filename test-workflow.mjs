@@ -12,7 +12,7 @@
  * 用法：node test-workflow.mjs
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -22,13 +22,38 @@ import {
   WORKFLOW_VERSION,
   defaultWorkflow,
   normalizeWorkflow,
+  parseCastList,
   planRun,
   summarizeWorkflow,
   topoOrder,
   uniqueNodeId,
   validateWorkflow,
 } from './lib/workflow.js'
-import { RUN_KEEP, SUBDIRS, TavernWorkspace, defaultRoom, membersOf } from './lib/workspace.js'
+import {
+  RUN_KEEP,
+  SUBDIRS,
+  TavernWorkspace,
+  defaultRoom,
+  membersOf,
+  normalizeMessageCard,
+} from './lib/workspace.js'
+import {
+  STATE_FILE,
+  applyStatePatch,
+  diffState,
+  normalizeState,
+  parseStateBlock,
+  stateBrief,
+  stateIsEmpty,
+} from './lib/state.js'
+import {
+  applyGameAction,
+  applyGameActions,
+  characterSheet,
+  derivedStats,
+  gameBrief,
+  normalizeGame,
+} from './lib/game.js'
 
 /* --------------------------- 1. 預設圖＝現在的行為 ------------------------- */
 
@@ -527,11 +552,424 @@ import { RUN_KEEP, SUBDIRS, TavernWorkspace, defaultRoom, membersOf } from './li
   }
 }
 
+/* ----------------------- 6e. 這一場的狀態（state.json） --------------------- */
+
+{
+  // ── 清洗：壞掉的值丟掉、夾住 0–1、不接受系統角色 ──
+  const normalized = normalizeState({
+    scene: { location: '酒館大廳', tension: 1.7, mood: '緊繃', extra: 'x' },
+    characters: {
+      A: { mood: '警戒', trust: -1, intent: '試探', deep: { nope: 1 } },
+      __judge__: { mood: '不該存在' },
+      'bad id!': { mood: 'x' },
+    },
+    updatedAt: '2026-11-29T00:00:00.000Z',
+  })
+  assert.equal(normalized.state.scene.location, '酒館大廳')
+  assert.equal(normalized.state.scene.tension, 1, '張力要夾在 0–1')
+  assert.equal(normalized.state.characters.A.trust, 0, '信任要夾在 0–1')
+  assert.equal(normalized.state.characters.A.mood, '警戒')
+  assert.equal(normalized.state.characters.__judge__, undefined, '系統保留的 id 不可以進狀態')
+  assert.equal(normalized.state.characters['bad id!'], undefined, '不合法的 id 要丟掉')
+  assert.ok(normalized.dropped.some((line) => line.includes('scene.extra')), '不認得的場景欄位要回報')
+  assert.ok(normalized.dropped.some((line) => line.includes('deep')), '巢狀欄位要回報')
+
+  assert.equal(stateIsEmpty(normalizeState({}).state), true, '空狀態要認得出來')
+  assert.equal(stateIsEmpty(normalized.state), false)
+
+  // ── 提示詞：角色只看自己、裁定看全部 ──
+  const own = stateBrief(normalized.state, { card: 'A' })
+  assert.ok(own.includes('這一場的狀態'), '要有場景')
+  assert.ok(own.includes('心情：警戒'), '要有這個角色的狀態')
+  assert.ok(own.includes('你現在') || own.includes('你現在的狀態'), '標題要說是「你」')
+  assert.equal(stateBrief(normalized.state, { card: 'B' }), stateBrief(normalized.state, {}), '沒狀態的角色只看場景')
+  const all = stateBrief(normalized.state, { all: true })
+  assert.ok(all.includes('## A'), '裁定者要看到全部角色')
+  assert.ok(all.includes('心情：警戒'))
+  assert.equal(stateBrief({}, { card: 'A' }), '', '空狀態不要注入一段空話')
+
+  // ── 區塊解析：正文與狀態分開、null 刪欄位、壞行只丟該行 ──
+  const parsed = parseStateBlock(
+    '（她抬起頭）\n\n[[state]]\nscene.tension: 0.6\nscene.mood: 一觸即發\nA.mood: 動搖\nA.trust: 0.4\nA.flags.sawLetter: true\nA.intent: null\n看不懂的一行\nB.mood: 沒有這個角色\n[[/state]]\n',
+    { characters: ['A'] },
+  )
+  assert.equal(parsed.found, true)
+  assert.equal(parsed.text, '（她抬起頭）', '狀態區塊要從正文移除')
+  assert.equal(parsed.patch.scene.tension, 0.6)
+  assert.equal(parsed.patch.scene.mood, '一觸即發')
+  assert.equal(parsed.patch.characters.A.mood, '動搖')
+  assert.equal(parsed.patch.characters.A.trust, 0.4)
+  assert.equal(parsed.patch.characters.A.flags.sawLetter, true)
+  assert.equal(parsed.patch.characters.A.intent, null, 'null＝刪掉這個欄位')
+  assert.ok(parsed.dropped.some((line) => line.includes('看不懂')), '壞行要回報')
+  assert.ok(parsed.dropped.some((line) => line.includes('B.mood')), '不在名單上的角色要回報')
+
+  const missingClose = parseStateBlock('正文\n[[state]]\nA.mood: x')
+  assert.equal(missingClose.found, false, '沒有收尾就不算區塊')
+  assert.equal(missingClose.text, '正文\n[[state]]\nA.mood: x', '而且正文要原樣留著（看得出來模型壞了）')
+
+  // ── 套用：不改傳進來的物件、null 真的刪掉 ──
+  const before = normalizeState({ scene: { tension: 0.2 }, characters: { A: { mood: '平靜', intent: '觀察' } } }).state
+  const frozen = JSON.stringify(before)
+  const applied = applyStatePatch(before, parsed.patch)
+  assert.equal(JSON.stringify(before), frozen, '不可以改到傳進來的狀態')
+  assert.equal(applied.state.scene.tension, 0.6)
+  assert.equal(applied.state.characters.A.mood, '動搖')
+  assert.equal(applied.state.characters.A.intent, undefined, 'null 要真的刪掉')
+  assert.ok(applied.changed >= 4, '要算得出來變了幾項：' + String(applied.changed))
+  const diff = diffState(before, applied.state)
+  assert.ok(diff.some((one) => one.path === 'scene.tension' && one.before === 0.2 && one.after === 0.6))
+  assert.ok(diff.some((one) => one.path === 'A.mood'))
+
+  console.log('6e. 狀態模型 OK — 清洗／夾值／只看自己或全部、區塊解析、null 刪欄位、套用不改原物件')
+}
+
+/* ------------------- 6f. 狀態檔與合卡（workspace 檔案層） ------------------ */
+
+{
+  const root = mkdtempSync(join(tmpdir(), 'dsh-tavern-state-'))
+  try {
+    const ws = new TavernWorkspace(root)
+    await ws.ensure()
+    const created = await ws.createRoom('老闆娘', '狀態房')
+    const roomId = created.room
+
+    // 讀取不建檔（跟 room.json 同一條規矩）
+    const missing = await ws.readRoomState('老闆娘', roomId)
+    assert.equal(missing.exists, false)
+    assert.equal(stateIsEmpty(missing.state), true)
+    assert.equal(existsSync(join(root, 'rooms', roomId, STATE_FILE)), false, '讀取不可以生出 state.json')
+
+    const saved = await ws.writeRoomState('老闆娘', roomId, {
+      scene: { location: '酒館大廳', tension: 0.3 },
+      characters: { 老闆娘: { mood: '警戒', intent: '試探' } },
+    })
+    assert.equal(saved.state.scene.location, '酒館大廳')
+    assert.equal(typeof saved.state.updatedAt, 'string', '寫入要補 updatedAt')
+    assert.equal(existsSync(join(root, 'rooms', roomId, STATE_FILE)), true)
+
+    const read = await ws.readRoomState('老闆娘', roomId)
+    assert.equal(read.exists, true)
+    assert.equal(read.state.characters['老闆娘'].mood, '警戒')
+
+    // patch 只改指到的欄位（不會蓋掉同時的手改）
+    const patched = await ws.applyRoomState('老闆娘', roomId, {
+      scene: { tension: 0.8 },
+      characters: { 老闆娘: { intent: null, trust: 0.5 } },
+    })
+    assert.equal(patched.changed >= 2, true, '要回報變了幾項')
+    assert.equal(patched.state.scene.tension, 0.8)
+    assert.equal(patched.state.scene.location, '酒館大廳', '沒指到的場景欄位要留著')
+    assert.equal(patched.state.characters['老闆娘'].intent, undefined, 'null 要刪欄位')
+    assert.equal(patched.state.characters['老闆娘'].trust, 0.5)
+
+    // 壞掉的 JSON：回空狀態 ＋ 一句回報，不丟錯
+    writeFileSync(join(root, 'rooms', roomId, STATE_FILE), '{ 壞掉')
+    const broken = await ws.readRoomState('老闆娘', roomId)
+    assert.equal(broken.exists, true)
+    assert.equal(stateIsEmpty(broken.state), true)
+    assert.ok(broken.dropped.some((line) => line.includes('JSON')), '要回報壞檔')
+
+    // ── 合卡：append 寫進 extra.card、read 讀得回來、空的不寫 ──
+    await ws.writeRoomState('老闆娘', roomId, { scene: { location: '吧檯' } })
+    const card = {
+      version: 1,
+      title: '這一輪',
+      pieces: [
+        { name: '老闆娘', text: '你終於來了。' },
+        { name: '酒保', text: '要喝什麼？' },
+      ],
+    }
+    const count = await ws.appendRoomMessages('老闆娘', roomId, [
+      { name: '你', isUser: true, text: '我回來了。' },
+      { name: '老闆娘', isUser: false, text: '老闆娘：你終於來了。\n\n酒保：要喝什麼？', card: card },
+    ])
+    assert.equal(count, 2)
+    const messages = await ws.readRoomMessages('老闆娘', roomId)
+    assert.equal(messages.length, 2)
+    assert.equal(messages[1].card.title, '這一輪')
+    assert.deepEqual(
+      messages[1].card.pieces.map((one) => one.name),
+      ['老闆娘', '酒保'],
+      '卡片裡的分段要活過重新整理',
+    )
+    // 壞掉的卡片：read 時回 null（退回一般氣泡），不是讓整則訊息消失
+    const emptyCard = normalizeMessageCard({ pieces: [] })
+    assert.equal(emptyCard, null, '沒有段落就不算卡片')
+    const badCard = normalizeMessageCard({ pieces: [{ name: 'A' }, { name: 'B', text: '有字' }] })
+    assert.deepEqual(badCard.pieces, [{ name: 'B', text: '有字' }], '沒有正文的段要丟掉')
+
+    // 房間圖的描述（`art/notes.json`）要隨著 `assets.list` 回去——模型與 image 節點靠它。
+    const artDir = join(root, 'rooms', roomId, 'art')
+    mkdirSync(artDir, { recursive: true })
+    writeFileSync(join(artDir, '雨夜.png'), 'x')
+    writeFileSync(join(artDir, 'notes.json'), JSON.stringify({ '雨夜.png': '雨夜的酒館' }))
+    const described = await ws.describeEntityAssets('chat', roomId)
+    assert.deepEqual(
+      described.items.map((one) => one.name),
+      ['雨夜.png'],
+      '房間圖要出現在資產清單裡',
+    )
+    assert.equal(described.notes['雨夜.png'], '雨夜的酒館', 'notes.json 的描述要跟著清單回去')
+
+    console.log('6f. 狀態檔與合卡 OK — 讀不建檔、patch 不合併錯、壞檔不炸、extra.card／圖片描述活得過重讀')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+/* ----------------------- 6g. 2.27 的新節點（圖層） ------------------------- */
+
+{
+  assert.deepEqual(
+    NODE_TYPES,
+    ['input', 'cast', 'discuss', 'judge', 'game', 'system', 'image', 'output'],
+    '節點型別是契約：這一份清單改了，客戶端與文件都要一起改',
+  )
+  assert.deepEqual(parseCastList('A, B、C  A'), ['A', 'B', 'C'], '逗號／頓號／空白都收，去重保序')
+  assert.deepEqual(parseCastList(['A', 3, '', 'B']), ['A', 'B'], '陣列也收，不是字串的丟掉')
+
+  const graph = normalizeWorkflow({
+    nodes: [
+      { id: 'i', type: 'input' },
+      { id: 'talk', type: 'discuss', config: { cast: 'A,B', rounds: 2 } },
+      { id: 'judge', type: 'judge', config: { state: true, apply: true } },
+      { id: 'gear', type: 'game', config: { action: 'equip', item: '鐵劍', card: 'A' } },
+      { id: 'narrator', type: 'system', config: { name: '旁白', prompt: '只寫環境' } },
+      { id: 'pic', type: 'image', config: { mode: 'auto' } },
+      { id: 'o', type: 'output', config: { mode: 'card' } },
+    ],
+    edges: [
+      { from: 'i', to: 'talk' },
+      { from: 'talk', to: 'judge' },
+      { from: 'i', to: 'narrator' },
+      { from: 'judge', to: 'o' },
+      { from: 'narrator', to: 'o' },
+      { from: 'pic', to: 'o' },
+    ],
+  }).workflow
+  assert.equal(graph.nodes.length, 7)
+  const check = validateWorkflow(graph)
+  assert.equal(check.ok, true, '新節點的圖要合法：' + check.errors.join('｜'))
+  assert.deepEqual(check.warnings, [], '設定都齊全時不該有警告：' + check.warnings.join('｜'))
+  const planned = planRun(graph)
+  assert.equal(planned.ok, true)
+  assert.deepEqual(planned.layers[0].map((one) => one.id).sort(), ['gear', 'i', 'pic'], '沒有上游的節點在第 0 層')
+  assert.deepEqual(planned.layers[1].map((one) => one.id).sort(), ['narrator', 'talk'], '互不依賴的同一層')
+  assert.deepEqual(planned.layers[2].map((one) => one.id), ['judge'])
+  assert.deepEqual(planned.layers[3].map((one) => one.id), ['o'])
+  // config 要跟著進計畫（客戶端只認計畫，不再讀圖）
+  assert.equal(planned.layers[1].find((one) => one.id === 'talk').config.rounds, 2)
+
+  const summary = summarizeWorkflow(graph)
+  assert.deepEqual(summary.cards.sort(), ['A', 'B'], '摘要要認得 discuss 的成員')
+
+  // 設定不完整 → 警告（不是錯誤：編輯到一半的圖一定要存得下去）
+  const half = normalizeWorkflow({
+    nodes: [
+      { id: 'i', type: 'input' },
+      { id: 'talk', type: 'discuss', config: { rounds: 99 } },
+      { id: 'sys', type: 'system' },
+      { id: 'pic', type: 'image', config: { mode: 'fixed' } },
+      { id: 'gear', type: 'game', config: { action: 'equip' } },
+      { id: 'o', type: 'output', config: { mode: 'weird' } },
+    ],
+  }).workflow
+  const halfCheck = validateWorkflow(half)
+  assert.equal(halfCheck.ok, true, '半成品仍然是合法的圖')
+  assert.ok(halfCheck.warnings.some((line) => line.includes('1–6')), '輪數超出範圍要警告')
+  assert.ok(halfCheck.warnings.some((line) => line.includes('系統角色')), '系統角色沒有指令要警告')
+  assert.ok(halfCheck.warnings.some((line) => line.includes('沒有填檔名')), '指定模式沒有檔名要警告')
+  assert.ok(halfCheck.warnings.some((line) => line.includes('mode 不認得')), '輸出的未知模式要警告')
+  assert.ok(halfCheck.warnings.some((line) => line.includes('equip 沒有填物品')), '裝備節點缺物品要警告')
+
+  // 預設圖不可以被新節點污染
+  const plain = defaultWorkflow({ card: '老闆娘' })
+  assert.deepEqual(plain.nodes.map((node) => node.type), ['input', 'cast', 'output'], '預設圖仍然是三顆')
+
+  console.log('6g. 新節點 OK — discuss／judge／system／image／card 都在圖層、半成品只警告不擋存')
+}
+
+/* ------------------------- 6h. 裝備與數值（game.json） ---------------------- */
+
+{
+  const raw = {
+    items: {
+      鐵劍: { slot: 'weapon', mods: { atk: 2 } },
+      皮甲: { slot: 'armor', mods: { def: 2, agi: -1 } },
+      治療藥水: { slot: '', use: { hp: 5 } },
+    },
+    characters: {
+      老闆娘: {
+        base: { maxHp: 20, hp: 18, atk: 5, def: 3, agi: 4, luck: 1, gold: 30 },
+        equipment: { weapon: '鐵劍' },
+        inventory: { 皮甲: 1, 治療藥水: 2 },
+        effects: [{ id: 'poison', stat: 'hp', delta: -1, turns: 2, desc: '中毒' }],
+      },
+    },
+  }
+  const { game, dropped } = normalizeGame(raw)
+  assert.deepEqual(dropped, [], '正常資料不該有 dropped：' + dropped.join('；'))
+  const derived = derivedStats(game, '老闆娘')
+  assert.equal(derived.stats.atk, 7, '攻擊＝base 5 ＋ 鐵劍 2')
+  assert.equal(derived.stats.def, 3, '皮甲在背包裡，還沒穿上')
+  const noMax = normalizeGame({ characters: { A: { base: { hp: 18 } } } }).game
+  assert.equal(derivedStats(noMax, 'A').maxHp, 18, '沒寫 maxHp 時上限＝hp（不要被預設 10 夾掉）')
+  const brief = gameBrief(game, { card: '老闆娘' })
+  assert.ok(brief.includes('生命：18／20'))
+  assert.ok(brief.includes('攻擊：7'))
+  assert.ok(brief.includes('武器：鐵劍'))
+  assert.ok(brief.includes('背包：皮甲×1'))
+  assert.ok(brief.includes('中毒'))
+
+  // 穿脫與物品守恆
+  const equipped = applyGameAction(game, { action: 'equip', card: '老闆娘', item: '皮甲' })
+  assert.equal(equipped.result.ok, true, equipped.result.text)
+  assert.equal(derivedStats(equipped.game, '老闆娘').stats.def, 5, '3 + 2')
+  assert.equal(derivedStats(equipped.game, '老闆娘').stats.agi, 3, '4 - 1')
+  assert.equal(equipped.game.characters['老闆娘'].inventory['皮甲'], undefined)
+  const unequipped = applyGameAction(equipped.game, { action: 'unequip', card: '老闆娘', slot: 'armor' })
+  assert.equal(unequipped.result.ok, true, unequipped.result.text)
+  assert.equal(derivedStats(unequipped.game, '老闆娘').stats.def, 3, '脫下要還原')
+  assert.equal(unequipped.game.characters['老闆娘'].inventory['皮甲'], 1, '物品回背包')
+
+  // 使用消耗品：夾在 maxHp
+  const used = applyGameAction(game, { action: 'use', card: '老闆娘', item: '治療藥水' })
+  assert.equal(used.result.ok, true, used.result.text)
+  assert.equal(derivedStats(used.game, '老闆娘').stats.hp, 20, '18 + 5 夾在 20')
+  assert.equal(used.game.characters['老闆娘'].inventory['治療藥水'], 1)
+
+  // 判定：固定 roll，總和＝派生數值＋roll
+  const check = applyGameAction(game, { action: 'check', card: '老闆娘', stat: 'atk', dc: 10, roll: 5 })
+  assert.equal(check.result.data.total, 12, '7 + 5')
+  assert.equal(check.result.data.success, true)
+
+  // 回合效果：三回合扣血、到期移除
+  const turn1 = applyGameAction(game, { action: 'turn', card: '老闆娘' })
+  const turn2 = applyGameAction(turn1.game, { action: 'turn', card: '老闆娘' })
+  const turn3 = applyGameAction(turn2.game, { action: 'turn', card: '老闆娘' })
+  assert.equal(derivedStats(turn3.game, '老闆娘').stats.hp, 16, '18 - 3（中毒兩回合＋第三回合到期）')
+  assert.equal(turn3.game.characters['老闆娘'].effects.length, 0, '到期要移除')
+
+  // 一個動作失敗不中斷其他動作
+  const multi = applyGameActions(game, [
+    { action: 'equip', card: '老闆娘', item: '不存在' },
+    { action: 'adjust', card: '老闆娘', stat: 'hp', delta: -3 },
+  ])
+  assert.equal(multi.results.length, 2)
+  assert.equal(multi.results[0].ok, false)
+  assert.equal(multi.results[1].ok, true)
+  assert.equal(derivedStats(multi.game, '老闆娘').stats.hp, 15)
+
+  // 檔案層：讀取不建檔、寫入、套用、壞檔不炸
+  const root = mkdtempSync(join(tmpdir(), 'dsh-tavern-game-'))
+  try {
+    const ws = new TavernWorkspace(root)
+    await ws.ensure()
+    await ws.writeCharacter('老闆娘', { name: '老闆娘' })
+    const createdRoom = await ws.createRoom('老闆娘', '裝備房')
+    const roomId = createdRoom.room
+    assert.equal((await ws.readRoomGame('老闆娘', roomId)).exists, false, '讀取不建檔')
+    assert.equal(existsSync(join(root, 'rooms', roomId, 'game.json')), false)
+    const saved = await ws.writeRoomGame('老闆娘', roomId, raw)
+    assert.equal(saved.game.characters['老闆娘'].base.atk, 5)
+    assert.equal(existsSync(join(root, 'rooms', roomId, 'game.json')), true)
+    const applied = await ws.applyRoomGame('老闆娘', roomId, [
+      { action: 'equip', card: '老闆娘', item: '皮甲' },
+      { action: 'check', card: '老闆娘', stat: 'atk', dc: 10, roll: 5 },
+    ])
+    assert.equal(applied.results[0].ok, true, applied.text)
+    assert.equal(applied.results[1].data.total, 12)
+    assert.equal((await ws.readRoomGame('老闆娘', roomId)).game.characters['老闆娘'].equipment.armor, '皮甲', '要寫回檔案')
+    writeFileSync(join(root, 'rooms', roomId, 'game.json'), '{ 壞掉')
+    const broken = await ws.readRoomGame('老闆娘', roomId)
+    assert.equal(broken.exists, true)
+    assert.equal(Object.keys(broken.game.characters).length, 0, '壞檔回空遊戲，不丟錯')
+    assert.ok(broken.dropped.some((line) => line.includes('JSON')))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+
+  console.log('6h. 裝備與數值 OK — 派生值／穿脫守恆／消耗品／判定／回合效果／檔案層')
+}
+
+/* ------------------- 6i. 複雜工作流：裝備→判定→裁定→輸出 ------------------ */
+
+{
+  // 這一張就是示範房「裝備測試」用的圖：六層、五顆真正做事的節點。
+  const graph = normalizeWorkflow({
+    id: '裝備與判定',
+    name: '裝備與判定',
+    nodes: [
+      { id: 'input', type: 'input' },
+      { id: 'tick', type: 'game', config: { action: 'turn', card: '老闆娘' } },
+      { id: 'equip', type: 'game', config: { action: 'equip', card: '老闆娘', item: '鐵劍' } },
+      { id: 'check', type: 'game', config: { action: 'check', card: '老闆娘', stat: 'atk', dc: 10, dice: '1d20' } },
+      { id: 'judge', type: 'judge', config: { name: '旁白', state: true, apply: true } },
+      { id: 'output', type: 'output', config: { mode: 'card' } },
+    ],
+    edges: [
+      { from: 'input', to: 'tick' },
+      { from: 'tick', to: 'equip' },
+      { from: 'equip', to: 'check' },
+      { from: 'tick', to: 'judge' },
+      { from: 'equip', to: 'judge' },
+      { from: 'check', to: 'judge' },
+      { from: 'judge', to: 'output' },
+    ],
+  }).workflow
+  const check = validateWorkflow(graph)
+  assert.equal(check.ok, true, '複雜工作流要合法：' + check.errors.join('｜'))
+  const plan = planRun(graph)
+  assert.equal(plan.ok, true)
+  assert.deepEqual(
+    plan.layers.map((layer) => layer.map((one) => one.id)),
+    [['input'], ['tick'], ['equip'], ['check'], ['judge'], ['output']],
+    '六層：回合→裝備→判定→裁定→輸出',
+  )
+  assert.equal(plan.layers[5][0].type, 'output')
+  assert.equal(plan.layers[5][0].config.mode, 'card')
+
+  // 把三顆 game 動作照順序真的套一次（跟示範房同一份初始資料）。
+  let game = normalizeGame({
+    items: { 鐵劍: { slot: 'weapon', mods: { atk: 2 } } },
+    characters: {
+      老闆娘: {
+        base: { maxHp: 20, hp: 18, atk: 5, def: 3, agi: 4, gold: 30 },
+        equipment: {},
+        inventory: { 鐵劍: 1 },
+        effects: [{ id: 'poison', stat: 'hp', delta: -1, turns: 3, desc: '中毒' }],
+      },
+    },
+  }).game
+  const trace = []
+  for (const layer of plan.layers) {
+    for (const node of layer) {
+      if (node.type !== 'game') continue
+      const applied = applyGameActions(game, [{ ...node.config }], { defaultCard: '老闆娘' })
+      game = applied.game
+      trace.push(applied.text)
+      assert.equal(applied.results[0].ok, true, applied.text)
+    }
+  }
+  assert.equal(derivedStats(game, '老闆娘').stats.hp, 17, '中毒 18-1=17')
+  assert.equal(derivedStats(game, '老闆娘').stats.atk, 7, '鐵劍 5+2=7')
+  assert.ok(trace[0].includes('中毒'), '回合效果：' + trace[0])
+  assert.ok(trace[1].includes('裝備了 鐵劍'), '裝備：' + trace[1])
+  assert.ok(trace[2].includes('判定'), '判定：' + trace[2])
+  assert.equal(game.characters['老闆娘'].inventory['鐵劍'], undefined, '裝備從背包拿出來')
+  console.log('6i. 複雜工作流 OK — turn→equip→check→judge→output 六層，數值真的變')
+}
+
 /* --------------------------- 7. 節點型別沒有走散 -------------------------- */
 
 {
-  // 這一份清單是**契約**：`type` 只有這三種，別的地方（客戶端、文件）都靠它。
-  assert.deepEqual(NODE_TYPES, ['input', 'cast', 'output'], 'v1 的節點型別就是這三個')
+  // 這一份清單是**契約**：`type` 只有這幾種，別的地方（客戶端、文件）都靠它。
+  const unique = []
+  for (const type of NODE_TYPES) {
+    assert.equal(unique.includes(type), false, '節點型別不可以重複：' + type)
+    unique.push(type)
+  }
   console.log('7. 節點型別 OK —', NODE_TYPES.join('／'))
 }
 

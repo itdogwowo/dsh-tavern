@@ -1707,9 +1707,93 @@ function pngCard(entries) {
     '⚠️ 執行紀錄住在房間資料夾裡（跟著這一間房走，不是 ~/.dsh）',
   )
 
+  // ⑧ 這一場的狀態（state.json，2.27）走真的 HTTP 一圈
+  const emptyState = await callRpc('state.read', { id: tavernId, character: '老闆娘', room: roomId })
+  assert.equal(emptyState.ok, true, 'state.read 應該成功：' + emptyState.error)
+  assert.equal(emptyState.value.exists, false, '還沒寫過＝空的狀態（讀取不建檔）')
+  assert.equal(
+    existsSync(join(flowShop, 'rooms', roomId, 'state.json')),
+    false,
+    '⚠️ 讀狀態不可以偷偷建檔',
+  )
+  const savedState = await callRpc('state.write', {
+    id: tavernId,
+    character: '老闆娘',
+    room: roomId,
+    state: {
+      scene: { location: '酒館大廳', tension: 0.3 },
+      characters: { 老闆娘: { mood: '警戒', intent: '試探' } },
+    },
+  })
+  assert.equal(savedState.ok, true, 'state.write 應該成功：' + savedState.error)
+  assert.equal(savedState.value.state.scene.location, '酒館大廳')
+  assert.equal(typeof savedState.value.state.updatedAt, 'string', '寫入要補 updatedAt')
+  const appliedState = await callRpc('state.apply', {
+    id: tavernId,
+    character: '老闆娘',
+    room: roomId,
+    patch: { scene: { tension: 0.8 }, characters: { 老闆娘: { mood: '動搖', intent: null } } },
+  })
+  assert.equal(appliedState.ok, true, 'state.apply 應該成功：' + appliedState.error)
+  assert.equal(appliedState.value.state.scene.tension, 0.8)
+  assert.equal(appliedState.value.state.scene.location, '酒館大廳', 'patch 沒指到的欄位要留著')
+  assert.equal(appliedState.value.state.characters['老闆娘'].mood, '動搖')
+  assert.equal(appliedState.value.state.characters['老闆娘'].intent, undefined, 'null 要刪欄位')
+  assert.ok(appliedState.value.changed >= 2, '要回報變了幾項')
+
+  // ⑨ 裝備與數值（game.json，2.28）走真的 HTTP 一圈
+  const emptyGame = await callRpc('game.read', { id: tavernId, character: '老闆娘', room: roomId })
+  assert.equal(emptyGame.ok, true, 'game.read 應該成功：' + emptyGame.error)
+  assert.equal(emptyGame.value.exists, false, '還沒寫過＝空的遊戲資料')
+  assert.equal(existsSync(join(flowShop, 'rooms', roomId, 'game.json')), false, '⚠️ 讀裝備不可以偷偷建檔')
+  const savedGame = await callRpc('game.write', {
+    id: tavernId,
+    character: '老闆娘',
+    room: roomId,
+    game: {
+      items: {
+        鐵劍: { slot: 'weapon', mods: { atk: 2 } },
+        皮甲: { slot: 'armor', mods: { def: 2, agi: -1 } },
+        治療藥水: { slot: '', use: { hp: 5 } },
+      },
+      characters: {
+        老闆娘: {
+          base: { maxHp: 20, hp: 18, atk: 5, def: 3, agi: 4, gold: 30 },
+          equipment: { weapon: '鐵劍' },
+          inventory: { 皮甲: 1, 治療藥水: 2 },
+          effects: [{ id: 'poison', stat: 'hp', delta: -1, turns: 2, desc: '中毒' }],
+        },
+      },
+    },
+  })
+  assert.equal(savedGame.ok, true, 'game.write 應該成功：' + savedGame.error)
+  const sheet = savedGame.value.sheets.find((one) => one.card === '老闆娘')
+  assert.equal(sheet.stats.atk, 7, '派生值：5 + 鐵劍 2')
+  const appliedGame = await callRpc('game.apply', {
+    id: tavernId,
+    character: '老闆娘',
+    room: roomId,
+    actions: [
+      { action: 'equip', card: '老闆娘', item: '皮甲' },
+      { action: 'check', card: '老闆娘', stat: 'atk', dc: 10, roll: 5 },
+    ],
+  })
+  assert.equal(appliedGame.ok, true, 'game.apply 應該成功：' + appliedGame.error)
+  assert.equal(appliedGame.value.results.length, 2)
+  assert.equal(appliedGame.value.results[0].ok, true, appliedGame.value.text)
+  assert.equal(appliedGame.value.results[1].data.total, 12)
+  assert.equal(
+    appliedGame.value.game.characters['老闆娘'].equipment.armor,
+    '皮甲',
+    '套用後的裝備要寫回 game.json',
+  )
+  assert.equal(existsSync(join(flowShop, 'rooms', roomId, 'game.json')), true)
+  const readGameAgain = await callRpc('game.read', { id: tavernId, character: '老闆娘', room: roomId })
+  assert.equal(readGameAgain.value.sheets.find((one) => one.card === '老闆娘').stats.def, 5, '3 + 皮甲 2')
+
   await callRpc('tavern.remove', { id: tavernId })
   rmSync(flowShop, { recursive: true, force: true })
-  console.log('11l. 工作樓 OK — 走真的 HTTP：預設圖不落地、綁定／清單、有環照存但回報、刪圖退回預設、多人 cast、執行紀錄')
+  console.log('11l. 工作樓 OK — 走真的 HTTP：預設圖不落地、綁定／清單、有環照存但回報、刪圖退回預設、多人 cast、執行紀錄、state.*、game.*')
 }
 
 /* --- 11i. stop 的開關走真的 HTTP 一圈 ------------------------------------- */
@@ -2789,9 +2873,31 @@ function pngCard(entries) {
   card = (await callRpc('tavern.list')).value.taverns.find((one) => one.id === imported.value.added.id)
   assert.equal(card.inStreet, true)
 
+  // 2.26.1：第一次設定要有一個建議位置（表單預填；按「開始」之前不建立資料夾）。
+  assert.equal(typeof setup.value.streetDefault, 'string')
+  assert.ok(setup.value.streetDefault.length > 0, '要有建議位置')
+
+  // 換位置：再 setup 一次到另一個資料夾 → 街裡的酒館搬過去、舊街的工作區收掉。
+  const street2Dir = mkdtempSync(join(tmpdir(), 'tavern-smoke-street2-'))
+  const swapped = await callRpc('street.setup', { path: street2Dir, name: '第二條街' }, 60000)
+  assert.equal(swapped.ok, true, '換位置要成功：' + swapped.error)
+  assert.equal(swapped.value.street.path, street2Dir)
+  assert.ok(swapped.value.migrated.length >= 1, '街裡的酒館要跟著搬到新位置')
+  assert.equal(swapped.value.previousWorkspace?.ok, true, '舊街的工作區登記要收掉')
+  const afterSwap = await callRpc('tavern.list')
+  assert.ok(
+    afterSwap.value.taverns.every((one) => one.path.startsWith(join(street2Dir, 'taverns'))),
+    '每一間都要在新街底下',
+  )
+  assert.ok(
+    workspaceDeletes.some((one) => one.path === streetDir),
+    '舊街的那個工作區要從 DSH 的登記裡刪掉',
+  )
+
   rmSync(streetDir, { recursive: true, force: true })
+  rmSync(street2Dir, { recursive: true, force: true })
   rmSync(outside, { recursive: true, force: true })
-  console.log('21. 酒館街 OK — 設定＋全部搬入＋工作區只有街＋開店／綁定指標／匯入後搬進街')
+  console.log('21. 酒館街 OK — 設定＋全部搬入＋工作區只有街＋開店／綁定指標／匯入後搬進街／換位置')
 }
 
 rmSync(home, { recursive: true, force: true })
