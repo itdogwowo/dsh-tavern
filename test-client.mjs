@@ -6215,6 +6215,240 @@ function spyRpc(seen, extra) {
     console.log('9m. 示範房完整工作流 OK — 回合→裝備→判定→裁定→一張卡，數值與提示詞都對')
   }
 
+  // ── ⑭ 機制插件節點（2.30） ──
+  {
+    /**
+     * `plugin` 節點**不呼叫模型**：它把這一輪交給宿主半的 `plugin.run`
+     * （使用者寫的 `.mjs`）。這一節驗的是「傳給插件的東西對不對」與
+     * 「插件的失敗不會吃掉整輪」——真正的載入與套用在 `smoke.mjs`。
+     */
+    __chat.setContext(null)
+    const rpcCalls = []
+    __setRpc((op, args) => {
+      rpcCalls.push({ op, args })
+      if (op === 'plugin.run') {
+        return Promise.resolve({
+          plugin: args.plugin,
+          text: '骰出 9（2d6＋3）',
+          stateChanged: 1,
+          gameChanged: 1,
+          results: [{ action: 'adjust', ok: true, text: '生命 -3' }],
+          log: ['擲了 2d6'],
+          dropped: [],
+          ms: 12,
+        })
+      }
+      if (op === 'run.append') return Promise.resolve({})
+      if (op === 'room.append') return Promise.resolve(2)
+      return Promise.resolve({})
+    })
+    const result = await __workflow.runTurn(
+      {
+        ok: true,
+        layers: [
+          [{ id: 'i', type: 'input', config: {}, from: [] }],
+          [{ id: 'dice', type: 'plugin', config: { plugin: '骰池' }, from: ['i'] }],
+          [{ id: 'o', type: 'output', config: {}, from: ['dice'] }],
+        ],
+      },
+      { tavernId: 't', character: '老闆娘', room: 'r', name: '插件房', root: '/t', input: '我擲骰。', runId: 'run-plugin' },
+    )
+
+    const pluginCalls = rpcCalls.filter((one) => one.op === 'plugin.run')
+    assert.equal(pluginCalls.length, 1, '一顆插件節點打一次 plugin.run（不呼叫模型）')
+    assert.equal(pluginCalls[0].args.plugin, '骰池')
+    assert.equal(pluginCalls[0].args.input, '我擲骰。', '插件要拿到使用者這一輪的話')
+    assert.equal(pluginCalls[0].args.upstream, '我擲骰。', '插件要拿到上游的文字')
+    assert.deepEqual(pluginCalls[0].args.config, { plugin: '骰池' }, '插件要拿到節點 config（複本）')
+    assert.equal(pluginCalls[0].args.character, '老闆娘')
+    assert.equal(pluginCalls[0].args.room, 'r')
+    assert.equal(result.failed, 0, '成功的插件不該計入失敗')
+    assert.equal(result.text, '骰出 9（2d6＋3）', '插件的文字要流到輸出')
+    assert.equal(result.messages.length, 1, '輸出寫成一則')
+    const pluginLog = rpcCalls
+      .filter((one) => one.op === 'run.append')
+      .map((one) => one.args.lines[0])
+      .filter((one) => one.type === 'plugin')
+    assert.equal(pluginLog.length, 1, '插件節點要留一行執行紀錄')
+    assert.ok(pluginLog[0].detail.includes('套用'), 'run log 要看得到套用了幾項：' + pluginLog[0].detail)
+    assert.ok(pluginLog[0].detail.includes('擲了 2d6'), '插件自己的 log 也要進 run log')
+
+    // 插件失敗 → 這一顆失敗、整輪照跑（下游拿到空的，最後由 output 說沒有東西）
+    __setRpc((op) => {
+      if (op === 'plugin.run') return Promise.reject(new Error('找不到插件：plugins/不存在.mjs'))
+      if (op === 'run.append') return Promise.resolve({})
+      if (op === 'room.append') return Promise.resolve(2)
+      return Promise.resolve({})
+    })
+    const failed = await __workflow.runTurn(
+      {
+        ok: true,
+        layers: [
+          [{ id: 'i2', type: 'input', config: {}, from: [] }],
+          [{ id: 'p2', type: 'plugin', config: { plugin: '不存在' }, from: ['i2'] }],
+          [{ id: 'o2', type: 'output', config: {}, from: ['p2'] }],
+        ],
+      },
+      { tavernId: 't', character: '老闆娘', room: 'r', name: '插件房', root: '/t', input: '再擲一次。', runId: 'run-plugin-fail' },
+    )
+    assert.ok(failed.failed >= 1, '插件失敗要算進 failed，但不要丟整輪')
+    assert.equal(failed.text, '', '失敗的插件沒有文字流到輸出')
+
+    // 沒填插件 → 這一顆失敗（不要送到宿主半才炸）
+    __setRpc((op) => (op === 'run.append' ? Promise.resolve({}) : Promise.resolve({})))
+    const empty = await __workflow.runTurn(
+      {
+        ok: true,
+        layers: [
+          [{ id: 'i3', type: 'input', config: {}, from: [] }],
+          [{ id: 'p3', type: 'plugin', config: {}, from: ['i3'] }],
+          [{ id: 'o3', type: 'output', config: {}, from: ['p3'] }],
+        ],
+      },
+      { tavernId: 't', character: '老闆娘', room: 'r', name: '插件房', root: '/t', input: '？', runId: 'run-plugin-empty' },
+    )
+    assert.ok(empty.failed >= 1, '沒有填插件的節點要失敗')
+
+    console.log('9n. 機制插件節點 OK — 不呼叫模型、餵對 input／upstream／config；失敗與空設定都不中斷整輪')
+  }
+
+  // ── ⑮ 每節點模型（2.30） ──
+  {
+    /**
+     * 節點 `config.model` 會在**送 prompt 之前**換那一顆 session 的模型。
+     *
+     * 驗四件事：換的參數對、同一個組合不要每輪重打（`model.select` 在宿主半
+     * 是兩次 profile 寫入）、換模型要重打、沒填模型的節點完全不碰。
+     */
+    const prompts = []
+    const modelSelects = []
+    const makeModelService = () => ({
+      modelCatalog: () =>
+        Promise.resolve({
+          ok: true,
+          value: {
+            groups: [
+              { id: 'deepseek', name: 'DeepSeek', models: [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }] },
+              { id: 'other', name: 'Other', models: [{ id: 'deepseek-chat' }] },
+            ],
+          },
+        }),
+      create: () => Promise.resolve({ ok: true, value: { sessionId: 's-model' } }),
+      follow: () => ({
+        [Symbol.asyncIterator]: () => {
+          let sent = false
+          return {
+            next: () => {
+              if (sent) return Promise.resolve({ done: true, value: undefined })
+              sent = true
+              return Promise.resolve({
+                done: false,
+                value: { type: 'assistant-stream', frame: { type: 'chunk', chunk: { type: 'text-delta', text: '好。' } } },
+              })
+            },
+          }
+        },
+      }),
+      prompt: (request) => {
+        prompts.push(request)
+        return Promise.resolve({ ok: true, value: {} })
+      },
+      cancel: () => Promise.resolve({ ok: true, value: {} }),
+    })
+    const service = makeModelService()
+    const rpcCalls = []
+    __chat.setContext({ get: (key) => (key === 'remote.session' ? service : undefined) })
+    __setRpc((op, args) => {
+      rpcCalls.push({ op, args })
+      if (op === 'model.select') {
+        modelSelects.push(args)
+        return Promise.resolve({ selected: { provider: args.provider, model: args.model } })
+      }
+      if (op === 'preset.ensure') return Promise.resolve({})
+      if (op === 'session.list') return Promise.resolve([])
+      if (op === 'session.bind') return Promise.resolve({})
+      if (op === 'run.append') return Promise.resolve({})
+      if (op === 'room.append') return Promise.resolve(2)
+      return Promise.resolve({})
+    })
+    const plan = (config) => ({
+      ok: true,
+      layers: [
+        [{ id: 'i', type: 'input', config: {}, from: [] }],
+        [{ id: 'a', type: 'cast', config: config, from: ['i'] }],
+        [{ id: 'o', type: 'output', config: {}, from: ['a'] }],
+      ],
+    })
+    const spec = { tavernId: 't', character: '老闆娘', room: 'r', name: '模型房', root: '/t', input: '你好。' }
+
+    const first = await __workflow.runTurn(plan({ card: '老闆娘', model: 'deepseek/deepseek-chat', effort: 'high' }), spec)
+    assert.equal(first.failed, 0, '換模型成功時這一輪要正常跑完')
+    assert.equal(prompts.length, 1, '換模型不會多送一次 prompt')
+    assert.equal(modelSelects.length, 1, '有填模型的節點要換一次')
+    assert.equal(modelSelects[0].sessionId, 's-model', '要換的是這一顆節點用的那個 session')
+    assert.equal(modelSelects[0].provider, 'deepseek')
+    assert.equal(modelSelects[0].model, 'deepseek-chat')
+    assert.equal(modelSelects[0].effort, 'high')
+
+    // 同一個（session＋模型＋強度）→ 不要每輪重打（10 分鐘快取，避免 profile 被每輪寫）
+    await __workflow.runTurn(plan({ card: '老闆娘', model: 'deepseek/deepseek-chat', effort: 'high' }), spec)
+    assert.equal(modelSelects.length, 1, '同一個組合不要每輪重送')
+
+    // 換模型 → 要重打
+    await __workflow.runTurn(plan({ card: '老闆娘', model: 'deepseek/deepseek-reasoner' }), spec)
+    assert.equal(modelSelects.length, 2, '換了模型就要重套')
+
+    // 沒填模型 → 完全不碰（維持房間層）
+    await __workflow.runTurn(plan({ card: '老闆娘' }), spec)
+    assert.equal(modelSelects.length, 2, '沒填模型的節點不該多打一次 model.select')
+
+    // 只寫模型 id（兩個 provider 都有 deepseek-chat）→ 這一顆失敗，錯誤要講清楚
+    const ambiguous = await __workflow.runTurn(plan({ card: '老闆娘', model: 'deepseek-chat' }), spec)
+    assert.ok(ambiguous.failed >= 1, '同名的模型要讓這一顆失敗，而不是猜一個 provider')
+    assert.equal(modelSelects.length, 2, '有歧義時不要送出任何切換')
+
+    // 目錄裡沒有這個模型 → 這一顆失敗，但整輪照跑
+    const unknown = await __workflow.runTurn(plan({ card: '老闆娘', model: 'deepseek/nope' }), spec)
+    assert.ok(unknown.failed >= 1, '找不到的模型要讓這一顆失敗')
+    assert.equal(modelSelects.length, 2, '找不到的模型不要送出切換')
+
+    // effort 沒有 model → 失敗（兩者要一起用）
+    const effortOnly = await __workflow.runTurn(plan({ card: '老闆娘', effort: 'high' }), spec)
+    assert.ok(effortOnly.failed >= 1, '只有思考強度時這一顆要失敗')
+
+    // 目錄說這個模型只有 low／medium → 填 high 要在**送出前**失敗（不要等 DSH）
+    __workflow.clearModelCache()
+    service.modelCatalog = () =>
+      Promise.resolve({
+        ok: true,
+        value: {
+          groups: [
+            {
+              id: 'deepseek',
+              name: 'DeepSeek',
+              models: [
+                { id: 'deepseek-chat', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }] } },
+              ],
+            },
+          ],
+        },
+      })
+    const badEffort = await __workflow.runTurn(plan({ card: '老闆娘', model: 'deepseek/deepseek-chat', effort: 'high' }), spec)
+    assert.ok(badEffort.failed >= 1, '目錄沒有的思考強度要讓這一顆失敗')
+    const effortLogs = rpcCalls
+      .filter((one) => one.op === 'run.append')
+      .map((one) => one.args.lines[0])
+      .filter((one) => one.node === 'a' && one.failed === true)
+    assert.ok(
+      effortLogs.some((one) => String(one.detail).includes('思考強度')),
+      '錯誤要說「沒有這個思考強度」：' + JSON.stringify(effortLogs.map((one) => one.detail)),
+    )
+
+    __chat.setContext(null)
+    __setRpc(null)
+    console.log('9o. 每節點模型 OK — 參數對、同組合不重打、換模型重套、沒填不碰；壞設定只讓那一顆失敗')
+  }
+
   __chat.setContext(null)
   __setRpc(null)
 }
@@ -6789,6 +7023,16 @@ function spyRpc(seen, extra) {
         notes: { '雨夜.png': '雨夜的酒館' },
       })
     }
+    // 插件清單（2.30）：面板的選單要真的吃這一份（空清單的情況另外驗）
+    if (op === 'plugin.list') {
+      return Promise.resolve({
+        dir: 'plugins',
+        exists: true,
+        plugins: [{ id: '骰池', file: '骰池.mjs', size: 100, mtime: 1 }],
+        notes: { 骰池: '2d6 判定' },
+        dropped: [],
+      })
+    }
     return Promise.resolve({})
   }
   const props = {
@@ -6808,8 +7052,8 @@ function spyRpc(seen, extra) {
   await exportsObject.__loadRoomWorkflow()
   let tree = draw()
 
-  // 五顆「＋」都在（角色之外，2.27 多了四種）
-  for (const label of ['＋ 角色', '＋ 多輪', '＋ 裁定', '＋ 裝備', '＋ 系統', '＋ 房間圖']) {
+  // 六顆「＋」都在（角色之外，2.27 多了四種、2.30 多了插件）
+  for (const label of ['＋ 角色', '＋ 多輪', '＋ 裁定', '＋ 裝備', '＋ 插件', '＋ 系統', '＋ 房間圖']) {
     assert.ok(button(tree, label) !== undefined, '要有「' + label + '」')
   }
 
@@ -6850,10 +7094,33 @@ function spyRpc(seen, extra) {
   tree = draw()
   assert.ok(flatten(nodeEl(tree, 'game')).includes('裝備：鐵劍'), '節點卡要顯示要裝備什麼')
 
+  // ＋ 插件：節點與面板（2.30；清單來自 plugin.list，選單要真的列出檔案）
+  button(tree, '＋ 插件').props.onClick()
+  tree = draw()
+  assert.ok(nodeEl(tree, 'plugin') !== undefined, '要加一顆機制插件節點')
+  assert.ok(flatten(tree).includes('哪一個插件'), '插件面板要能選插件')
+  assert.ok(flatten(tree).includes('骰池 — 2d6 判定'), '清單要帶 notes 的說明：' + JSON.stringify(flatten(tree).slice(0, 40)))
+  const pluginSelect = collect(tree, (el) => el.type === 'select' && flatten(el).includes('骰池 — 2d6 判定'))[0]
+  assert.ok(pluginSelect !== undefined, '要有插件選單')
+  pluginSelect.props.onChange({ target: { value: '骰池' } })
+  tree = draw()
+  assert.ok(flatten(nodeEl(tree, 'plugin')).includes('骰池'), '節點卡要顯示選到的插件')
+
   button(tree, '＋ 系統').props.onClick()
   tree = draw()
   assert.ok(nodeEl(tree, 'system') !== undefined, '要加一顆系統角色')
   assert.ok(flatten(tree).includes('它要做什麼'), '系統面板要有指令')
+
+  // 每節點模型（2.30）：只有會呼叫模型的節點才有那兩格
+  assert.ok(flatten(tree).includes('這個節點用哪個模型（可空）'), '系統角色面板要有模型欄')
+  nodeEl(tree, 'cast').props.children[0].props.onPointerDown({ clientX: 0, clientY: 0 })
+  tree = draw()
+  assert.ok(flatten(tree).includes('這個節點用哪個模型（可空）'), '角色節點面板要有模型欄')
+  const modelInput = collect(tree, (el) => el.type === 'input' && el.props.placeholder === '例：deepseek/deepseek-chat（空＝跟這一間房）')[0]
+  assert.ok(modelInput !== undefined, '模型欄要是文字輸入框')
+  modelInput.props.onChange({ target: { value: 'deepseek/deepseek-chat' } })
+  tree = draw()
+  assert.ok(flatten(nodeEl(tree, 'cast')).includes('老闆娘'), '節點卡仍然顯示角色卡（模型只在面板）')
 
   button(tree, '＋ 房間圖').props.onClick()
   tree = draw()
@@ -6876,9 +7143,11 @@ function spyRpc(seen, extra) {
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(writes.length, 1, '要真的存檔')
   const saved = writes[0].graph
-  for (const id of ['discuss', 'judge', 'game', 'system', 'image']) {
+  for (const id of ['discuss', 'judge', 'game', 'plugin', 'system', 'image']) {
     assert.ok(saved.nodes.some((node) => node.id === id), '存檔要包含新節點：' + id)
   }
+  assert.equal(saved.nodes.find((node) => node.id === 'cast').config.model, 'deepseek/deepseek-chat', '節點模型要存進 workflow.write')
+  assert.equal(saved.nodes.find((node) => node.id === 'plugin').config.plugin, '骰池', '插件的選擇要存進 workflow.write')
   assert.equal(saved.nodes.find((node) => node.id === 'game').config.action, 'equip')
   assert.equal(saved.nodes.find((node) => node.id === 'game').config.item, '鐵劍')
   assert.equal(saved.nodes.find((node) => node.id === 'discuss').config.rounds, 3)
@@ -6886,6 +7155,55 @@ function spyRpc(seen, extra) {
 
   reactImpl.resetHooks()
   console.log('14q. 工作樓新節點 OK — 六種＋、成員／輪數／裁定／裝備／系統／圖片面板、輸出模式、存檔')
+}
+
+/* ---------------- 工作樓：插件清單讀失敗的降級（2.30） ---------------- */
+
+{
+  /**
+   * 「client 半換了、宿主半還沒重啟」是這個 repo 的常態：舊宿主沒有
+   * `plugin.list`，會回 `unknown op`。那時面板說「還沒有插件」是在說謊——
+   * 使用者明明已經放了檔案。所以這一條要說「讀不到（請重啟）」。
+   */
+  const graph = {
+    version: 1,
+    id: 'g3',
+    name: '插件降級',
+    nodes: [
+      { id: 'input', type: 'input', at: [40, 160], config: {} },
+      { id: 'output', type: 'output', at: [560, 160], config: {} },
+    ],
+    edges: [{ from: 'input', to: 'output' }],
+  }
+  const fakeRpc = (op) => {
+    if (op === 'workflow.read') {
+      return Promise.resolve({ source: 'file', id: 'g3', dangling: false, errors: [], warnings: [], workflow: graph, plan: { ok: true, layers: [] } })
+    }
+    if (op === 'plugin.list') return Promise.reject(new Error('unknown op "plugin.list"'))
+    return Promise.resolve({})
+  }
+  const { RoomWorkflowPane } = exportsObject.__components
+  const props = {
+    rpc: fakeRpc,
+    selected: { character: '老闆娘', room: 'r1', name: '夜晚' },
+    tavernId: 't1',
+    characters: [{ id: '老闆娘' }],
+  }
+  exportsObject.__setRpc(fakeRpc)
+  reactImpl.resetHooks()
+  const draw = () => renderComponent(RoomWorkflowPane, props)
+  draw()
+  await exportsObject.__loadRoomWorkflow()
+  let tree = draw()
+  const addPlugin = collect(tree, (el) => el.type === 'button' && flatten(el).includes('＋ 插件'))[0]
+  assert.ok(addPlugin !== undefined, '要有＋插件')
+  addPlugin.props.onClick()
+  tree = draw()
+  assert.ok(flatten(tree).includes('讀不到插件清單'), '清單讀失敗要說「讀不到」：' + JSON.stringify(flatten(tree).slice(-20)))
+  assert.ok(flatten(tree).includes('unknown op'), '要把宿主回的錯誤帶出來，使用者才知道是版本問題')
+
+  reactImpl.resetHooks()
+  console.log('14q2. 插件清單降級 OK — 舊宿主／讀取失敗說「讀不到（請重啟）」，不是「還沒有插件」')
 }
 
 /* ---------------- 對話頁：[[img:]] 與一張卡（2.27 的渲染） ---------------- */

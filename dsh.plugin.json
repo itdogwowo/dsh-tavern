@@ -1,7 +1,7 @@
 {
   "name": "dsh-tavern",
   "description": "酒館模式：一條酒館街＝一個資料夾（也是唯一的 DSH 工作區），每間酒館住它底下的子資料夾；新增時建立人物卡／世界書／對話／設定的結構，UI 只讀寫這些檔案",
-  "version": "2.29.0",
+  "version": "2.30.0",
   "entry": {
     "name": "dsh-tavern",
     "inject": []

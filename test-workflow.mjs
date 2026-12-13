@@ -723,7 +723,7 @@ import {
 {
   assert.deepEqual(
     NODE_TYPES,
-    ['input', 'cast', 'discuss', 'judge', 'game', 'system', 'image', 'output'],
+    ['input', 'cast', 'discuss', 'judge', 'game', 'plugin', 'system', 'image', 'output'],
     '節點型別是契約：這一份清單改了，客戶端與文件都要一起改',
   )
   assert.deepEqual(parseCastList('A, B、C  A'), ['A', 'B', 'C'], '逗號／頓號／空白都收，去重保序')
@@ -788,6 +788,183 @@ import {
   assert.deepEqual(plain.nodes.map((node) => node.type), ['input', 'cast', 'output'], '預設圖仍然是三顆')
 
   console.log('6g. 新節點 OK — discuss／judge／system／image／card 都在圖層、半成品只警告不擋存')
+}
+
+/* ------------- 6g2. 機制插件節點與每節點模型（2.30） ------------- */
+
+{
+  // ── plugin 節點：config 只有 plugin，清洗後要留著、計畫要帶到 ──
+  const graph = normalizeWorkflow({
+    nodes: [
+      { id: 'i', type: 'input' },
+      { id: 'dice', type: 'plugin', config: { plugin: '骰池' }, at: [300, 200] },
+      { id: 'o', type: 'output', config: {} },
+    ],
+    edges: [
+      { from: 'i', to: 'dice' },
+      { from: 'dice', to: 'o' },
+    ],
+  }).workflow
+  const check = validateWorkflow(graph)
+  assert.equal(check.ok, true, '插件節點是合法節點：' + check.errors.join('｜'))
+  assert.deepEqual(check.warnings, [], '有填插件時不該有警告：' + check.warnings.join('｜'))
+  const planned = planRun(graph)
+  assert.deepEqual(
+    planned.layers.map((layer) => layer.map((one) => one.id)),
+    [['i'], ['dice'], ['o']],
+    '插件節點照圖的順序跑',
+  )
+  assert.equal(planned.layers[1][0].config.plugin, '骰池', 'plugin 的 config 要進計畫（客戶端只認計畫）')
+
+  // 沒填插件 → 警告（不是錯誤：編輯到一半的圖一定要存得下去）
+  const empty = validateWorkflow(
+    normalizeWorkflow({ nodes: [{ id: 'i', type: 'input' }, { id: 'p', type: 'plugin' }, { id: 'o', type: 'output' }] }).workflow,
+  )
+  assert.equal(empty.ok, true)
+  assert.ok(empty.warnings.some((line) => line.includes('插件節點')), '沒填插件要警告：' + empty.warnings.join('｜'))
+
+  // 不合法的插件 id（路徑分隔、空白、超長）→ 警告（宿主半還會再擋一次）
+  const badId = validateWorkflow(
+    normalizeWorkflow({
+      nodes: [
+        { id: 'i', type: 'input' },
+        { id: 'p', type: 'plugin', config: { plugin: '../逃出去' } },
+        { id: 'o', type: 'output' },
+      ],
+    }).workflow,
+  )
+  assert.ok(badId.warnings.some((line) => line.includes('不合法')), '不合法 id 要警告：' + badId.warnings.join('｜'))
+
+  // ── 每節點模型：合法格式不吵 ──
+  const modelled = normalizeWorkflow({
+    nodes: [
+      { id: 'i', type: 'input' },
+      { id: 'a', type: 'cast', config: { card: '老闆娘', model: 'deepseek/deepseek-chat' } },
+      { id: 'j', type: 'judge', config: { model: 'deepseek/deepseek-reasoner', effort: 'high' } },
+      { id: 'o', type: 'output' },
+    ],
+    edges: [
+      { from: 'i', to: 'a' },
+      { from: 'a', to: 'j' },
+      { from: 'j', to: 'o' },
+    ],
+  }).workflow
+  const modelledCheck = validateWorkflow(modelled)
+  assert.equal(modelledCheck.ok, true)
+  assert.deepEqual(modelledCheck.warnings, [], '模型設定合法時不該有警告：' + modelledCheck.warnings.join('｜'))
+
+  // 只寫模型 id → 警告（同名模型多於一個會失敗）
+  const onlyId = validateWorkflow(
+    normalizeWorkflow({
+      nodes: [
+        { id: 'i', type: 'input' },
+        { id: 'a', type: 'cast', config: { card: 'A', model: 'deepseek-chat' } },
+        { id: 'o', type: 'output' },
+      ],
+    }).workflow,
+  )
+  assert.ok(onlyId.warnings.some((line) => line.includes('只寫了模型 id')), '只有模型 id 要警告')
+
+  // 有空白／不是模型節點／effort 沒 model → 都要警告
+  const odd = validateWorkflow(
+    normalizeWorkflow({
+      nodes: [
+        { id: 'i', type: 'input', config: { model: 'x/y' } },
+        { id: 'a', type: 'cast', config: { card: 'A', model: 'a b' } },
+        { id: 'b', type: 'cast', config: { card: 'B', effort: 'high' } },
+        { id: 'o', type: 'output' },
+      ],
+    }).workflow,
+  )
+  assert.ok(odd.warnings.some((line) => line.includes('不會呼叫模型')), 'input 填 model 要警告')
+  assert.ok(odd.warnings.some((line) => line.includes('不能有空白')), 'model 有空白要警告')
+  assert.ok(odd.warnings.some((line) => line.includes('沒有填模型')), 'effort 沒有 model 要警告')
+
+  // 同一張卡在圖上被指定兩個不同模型 → 同一輪會互相蓋掉，要警告
+  const clash = validateWorkflow(
+    normalizeWorkflow({
+      nodes: [
+        { id: 'i', type: 'input' },
+        { id: 'a', type: 'cast', config: { card: '老闆娘', model: 'deepseek/deepseek-chat' } },
+        { id: 'b', type: 'cast', config: { card: '老闆娘', model: 'deepseek/deepseek-reasoner' } },
+        { id: 'o', type: 'output' },
+      ],
+      edges: [
+        { from: 'i', to: 'a' },
+        { from: 'i', to: 'b' },
+        { from: 'a', to: 'o' },
+        { from: 'b', to: 'o' },
+      ],
+    }).workflow,
+  )
+  assert.ok(
+    clash.warnings.some((line) => line.includes('不同模型')),
+    '同一張卡兩個模型要警告：' + clash.warnings.join('｜'),
+  )
+
+  // 插件 id 的「有寫副檔名」：執行時收（pluginIdOf 會 strip），驗證也要收
+  const withExt = validateWorkflow(
+    normalizeWorkflow({
+      nodes: [
+        { id: 'i', type: 'input' },
+        { id: 'p', type: 'plugin', config: { plugin: '骰池.mjs' } },
+        { id: 'o', type: 'output' },
+      ],
+    }).workflow,
+  )
+  assert.ok(
+    withExt.warnings.every((line) => line.includes('插件節點') === false),
+    'plugin 寫成 <id>.mjs 時驗證與執行要同一種答案：' + withExt.warnings.join('｜'),
+  )
+
+  /**
+   * ⚠️ 這三種是**最常見但最容易漏警告**的形狀：session 身分不是節點 id
+   * ——無卡 judge 共用 `__judge__`、無 cast discuss 共用房間成員。
+   * 驗證端跟執行端推得一致，警告才會在真正會互相蓋掉時出現。
+   */
+  const twoJudges = validateWorkflow(
+    normalizeWorkflow({
+      nodes: [
+        { id: 'i', type: 'input' },
+        { id: 'j1', type: 'judge', config: { model: 'deepseek/deepseek-chat' } },
+        { id: 'j2', type: 'judge', config: { model: 'deepseek/deepseek-reasoner' } },
+        { id: 'o', type: 'output' },
+      ],
+      edges: [
+        { from: 'i', to: 'j1' },
+        { from: 'i', to: 'j2' },
+        { from: 'j1', to: 'o' },
+        { from: 'j2', to: 'o' },
+      ],
+    }).workflow,
+  )
+  assert.ok(
+    twoJudges.warnings.some((line) => line.includes('不同模型')),
+    '兩顆無卡裁定共用 __judge__，不同模型要警告：' + twoJudges.warnings.join('｜'),
+  )
+
+  const twoDiscussions = validateWorkflow(
+    normalizeWorkflow({
+      nodes: [
+        { id: 'i', type: 'input' },
+        { id: 'd1', type: 'discuss', config: { model: 'deepseek/deepseek-chat' } },
+        { id: 'd2', type: 'discuss', config: { model: 'deepseek/deepseek-reasoner' } },
+        { id: 'o', type: 'output' },
+      ],
+      edges: [
+        { from: 'i', to: 'd1' },
+        { from: 'i', to: 'd2' },
+        { from: 'd1', to: 'o' },
+        { from: 'd2', to: 'o' },
+      ],
+    }).workflow,
+  )
+  assert.ok(
+    twoDiscussions.warnings.some((line) => line.includes('不同模型')),
+    '兩顆無成員的多輪交談會用同一批房間成員，不同模型要警告：' + twoDiscussions.warnings.join('｜'),
+  )
+
+  console.log('6g2. 插件與每節點模型 OK — plugin 進計畫、半成品只警告；模型格式／同卡撞模型都有警告')
 }
 
 /* ------------------------- 6h. 裝備與數值（game.json） ---------------------- */

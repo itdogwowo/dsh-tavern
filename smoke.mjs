@@ -1791,9 +1791,143 @@ function pngCard(entries) {
   const readGameAgain = await callRpc('game.read', { id: tavernId, character: '老闆娘', room: roomId })
   assert.equal(readGameAgain.value.sheets.find((one) => one.card === '老闆娘').stats.def, 5, '3 + 皮甲 2')
 
+  // ⑩ 機制插件（plugins/<id>.mjs，2.30）走真的 HTTP 一圈：真的載入模組、真的改 state／game
+  const pluginDir = join(flowShop, 'plugins')
+  const noDir = await callRpc('plugin.list', { id: tavernId })
+  assert.equal(noDir.ok, true, 'plugin.list 應該成功：' + noDir.error)
+  assert.equal(noDir.value.exists, false, '還沒有 plugins/ ＝空的清單（讀取不建立資料夾）')
+  assert.deepEqual(noDir.value.plugins, [])
+  assert.equal(existsSync(pluginDir), false, '⚠️ 讀插件清單不可以偷偷建資料夾')
+
+  mkdirSync(pluginDir, { recursive: true })
+  writeFileSync(
+    join(pluginDir, '信任觸發.mjs'),
+    [
+      'export function run(ctx) {',
+      "  const trust = ctx.state?.characters?.['老闆娘']?.trust ?? 0",
+      '  return {',
+      "    text: '信任 ' + trust + '（' + ctx.input + '）',",
+      "    state: { scene: { location: '後門' }, characters: { 老闆娘: { trust: 0.7 } } },",
+      "    game: [{ action: 'adjust', card: '老闆娘', stat: 'gold', delta: 5 }],",
+      "    log: ['門開了'],",
+      '  }',
+      '}',
+    ].join('\n'),
+  )
+  writeFileSync(join(pluginDir, 'notes.json'), JSON.stringify({ 信任觸發: '信任到 0.5 就開後門' }))
+  const pluginList = await callRpc('plugin.list', { id: tavernId })
+  assert.equal(pluginList.ok, true, 'plugin.list 應該成功：' + pluginList.error)
+  assert.equal(pluginList.value.exists, true, 'plugins/ 在就要回報 exists')
+  assert.deepEqual(
+    pluginList.value.plugins.map((one) => one.id),
+    ['信任觸發'],
+    '清單只列 .mjs：' + JSON.stringify(pluginList.value.plugins),
+  )
+  assert.equal(pluginList.value.notes['信任觸發'], '信任到 0.5 就開後門', 'notes.json 的說明要一起回去')
+
+  // ⚠️ `plugin.list` **不可以**載入模組：寫一個頂層就 throw 的檔案，清單仍然要成功
+  writeFileSync(join(pluginDir, '會炸.mjs'), "throw new Error('載入就炸')\n")
+  const listWithBroken = await callRpc('plugin.list', { id: tavernId })
+  assert.equal(listWithBroken.ok, true, '⚠️ 列表頁不該執行使用者的程式（載入＝執行頂層程式碼）')
+  assert.equal(listWithBroken.value.plugins.length, 2, '壞掉的模組也照列（執行時才回報）')
+  rmSync(join(pluginDir, '會炸.mjs'))
+
+  const pluginRun = await callRpc('plugin.run', {
+    id: tavernId,
+    character: '老闆娘',
+    room: roomId,
+    plugin: '信任觸發',
+    input: '我推開門。',
+    upstream: '（安靜）',
+    config: { extra: 1 },
+  })
+  assert.equal(pluginRun.ok, true, 'plugin.run 應該成功：' + pluginRun.error)
+  assert.equal(pluginRun.value.text, '信任 0（我推開門。）', '插件拿到 state 與 input：' + pluginRun.value.text)
+  assert.equal(pluginRun.value.stateChanged, 2, 'scene.location ＋ trust 兩項')
+  assert.equal(pluginRun.value.gameChanged, 1, 'gold +5 一項')
+  assert.deepEqual(pluginRun.value.log, ['門開了'], '插件自己的 log 要回去（執行紀錄用）')
+  const afterPluginState = await callRpc('state.read', { id: tavernId, character: '老闆娘', room: roomId })
+  assert.equal(afterPluginState.value.state.scene.location, '後門', '⚠️ 插件改 state 要真的落地')
+  assert.equal(afterPluginState.value.state.characters['老闆娘'].trust, 0.7)
+  const afterPluginGame = await callRpc('game.read', { id: tavernId, character: '老闆娘', room: roomId })
+  assert.equal(afterPluginGame.value.game.characters['老闆娘'].base.gold, 35, '⚠️ 插件改 game 要真的落地（30 + 5）')
+
+  // ⚠️ 同一間房的並聯寫入要排隊：兩顆插件各寫一個不同的 state 欄位，
+  //    同時送出（真的 HTTP 並行）——沒有鎖的話後寫的會把先寫的整份蓋掉。
+  writeFileSync(join(pluginDir, '寫場景.mjs'), 'export function run() { return { state: { scene: { location: "側門" } } } }\n')
+  writeFileSync(join(pluginDir, '寫心情.mjs'), 'export function run() { return { state: { scene: { mood: "微醺" } } } }\n')
+  const parallel = await Promise.all([
+    callRpc('plugin.run', { id: tavernId, character: '老闆娘', room: roomId, plugin: '寫場景' }),
+    callRpc('plugin.run', { id: tavernId, character: '老闆娘', room: roomId, plugin: '寫心情' }),
+  ])
+  assert.equal(parallel[0].ok, true, '並聯插件 A 應該成功：' + parallel[0].error)
+  assert.equal(parallel[1].ok, true, '並聯插件 B 應該成功：' + parallel[1].error)
+  const parallelState = await callRpc('state.read', { id: tavernId, character: '老闆娘', room: roomId })
+  assert.equal(parallelState.value.state.scene.location, '側門', '⚠️ 並聯的插件 A 的變更要留著（後寫的不可以整份蓋掉）')
+  assert.equal(parallelState.value.state.scene.mood, '微醺', '⚠️ 並聯的插件 B 的變更要留著')
+
+  // ⚠️ **存檔即生效**：改同一個 `.mjs`（不同 mtime）→ 下一次 plugin.run 是新版。
+  //    這是插件「按了才做、不必重啟」的招牌行為；先前完全沒有斷言。
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  writeFileSync(
+    join(pluginDir, '信任觸發.mjs'),
+    'export function run(ctx) { return { text: "v2：" + ctx.input } }\n',
+  )
+  const hot = await callRpc('plugin.run', { id: tavernId, character: '老闆娘', room: roomId, plugin: '信任觸發', input: '熱重載' })
+  assert.equal(hot.ok, true, '改檔後 plugin.run 應該成功：' + hot.error)
+  assert.equal(hot.value.text, 'v2：熱重載', '⚠️ 改檔要生效（mtime 快取沒有把舊模組黏住）')
+
+  // ⚠️ 插件只回 game 動作（不寫台詞）時，動作的結果要變成節點輸出——
+  //    不然「骰了幾點、成功沒有」在畫面上完全不見（2.30 審查抓到的洞）。
+  writeFileSync(
+    join(pluginDir, '只看判定.mjs'),
+    'export function run() { return { game: [ { action: "check", card: "老闆娘", stat: "atk", dc: 5, roll: 3, dice: "1d20" } ] } }\n',
+  )
+  const resultOnly = await callRpc('plugin.run', { id: tavernId, character: '老闆娘', room: roomId, plugin: '只看判定' })
+  assert.equal(resultOnly.ok, true, 'plugin.run 應該成功：' + resultOnly.error)
+  assert.ok(
+    /成功|失敗/.test(String(resultOnly.value.text)),
+    '⚠️ 動作的結果要變成 text（不然使用者不知道骰了幾點）：' + JSON.stringify(resultOnly.value.text),
+  )
+
+  // 失敗的動作也一樣：原因要在 text／dropped 裡，不是安靜消失
+  writeFileSync(
+    join(pluginDir, '壞動作.mjs'),
+    'export function run() { return { game: [ { action: "equip", card: "老闆娘", item: "不存在的劍" } ] } }\n',
+  )
+  const badAction = await callRpc('plugin.run', { id: tavernId, character: '老闆娘', room: roomId, plugin: '壞動作' })
+  assert.equal(badAction.ok, true, 'plugin.run 本身要成功（動作失敗不是插件失敗）：' + badAction.error)
+  const visibleFailure = String(badAction.value.text) + '|' + JSON.stringify(badAction.value.dropped) + '|' + JSON.stringify(badAction.value.results)
+  assert.ok(visibleFailure.includes('不存在'), '⚠️ 失敗原因要看得到：' + visibleFailure)
+
+  // 找不到插件／throw／沒有 run → ok:false（主控台看得到原因，不是整個插件介面崩掉）
+  const missing = await callRpc('plugin.run', { id: tavernId, character: '老闆娘', room: roomId, plugin: '不存在' })
+  assert.equal(missing.ok, false, '找不到插件要回 ok:false')
+  assert.ok(missing.error.includes('找不到'), '錯誤訊息要說找不到：' + missing.error)
+
+  writeFileSync(join(pluginDir, '會炸.mjs'), 'export function run() { throw new Error("爆了") }\n')
+  const thrown = await callRpc('plugin.run', { id: tavernId, character: '老闆娘', room: roomId, plugin: '會炸' })
+  assert.equal(thrown.ok, false, '插件 throw 要回 ok:false')
+  assert.ok(thrown.error.includes('爆了') && thrown.error.includes('失敗'), '錯誤要說哪個插件失敗：' + thrown.error)
+
+  writeFileSync(join(pluginDir, '空的.mjs'), 'export const x = 1\n')
+  const noRun = await callRpc('plugin.run', { id: tavernId, character: '老闆娘', room: roomId, plugin: '空的' })
+  assert.equal(noRun.ok, false, '沒有 export run 要回 ok:false')
+  assert.ok(noRun.error.includes('run'), '錯誤要提 run：' + noRun.error)
+
+  // 路徑逃逸（就算有人手改 workflows JSON）要在宿主半被擋掉
+  const escaped = await callRpc('plugin.run', { id: tavernId, character: '老闆娘', room: roomId, plugin: '../../逃出去' })
+  assert.equal(escaped.ok, false, '上跳路徑不是合法 id')
+  assert.ok(escaped.error.includes('不合法'), '錯誤要說 id 不合法：' + escaped.error)
+
+  // 每節點模型的 op：這台 DSH（smoke 的假 ctx）沒有 sessionController → 明確報錯而不是崩掉
+  const noController = await callRpc('model.select', { sessionId: 's', provider: 'p', model: 'm' })
+  assert.equal(noController.ok, false, '沒有 sessionController 要回 ok:false')
+  assert.ok(noController.error.includes('模型'), '錯誤要講清楚是哪個能力缺：' + noController.error)
+
   await callRpc('tavern.remove', { id: tavernId })
   rmSync(flowShop, { recursive: true, force: true })
-  console.log('11l. 工作樓 OK — 走真的 HTTP：預設圖不落地、綁定／清單、有環照存但回報、刪圖退回預設、多人 cast、執行紀錄、state.*、game.*')
+  console.log('11l. 工作樓 OK — 走真的 HTTP：預設圖不落地、綁定／清單、有環照存但回報、刪圖退回預設、多人 cast、執行紀錄、state.*、game.*、plugin.*、model.select 的降級')
 }
 
 /* --- 11i. stop 的開關走真的 HTTP 一圈 ------------------------------------- */

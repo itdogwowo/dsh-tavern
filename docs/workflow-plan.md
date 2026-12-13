@@ -9,6 +9,11 @@
 > **2026-11-29 再更新**：2.28.0 加了 `game`（裝備與數值）節點：不呼叫模型，
 > 直接穿脫裝備／加減數值／判定／回合效果；資料住在 `rooms/<room>/game.json`，
 > 設計見 **`docs/game-plan.md`**。
+>
+> **2026-12-08 更新（2.30.0）**：多了 `plugin`（機制插件）節點——呼叫
+> `<酒館>/plugins/<id>.mjs`，讀 state／game、回傳文字與變更；設計見
+> **`docs/plugin-plan.md`**。同一版 `cast`／`discuss`／`judge`／`system`
+> 多了 `config.model`＋`config.effort`（每節點模型，見 §10 的註記）。
 
 > **這份文件的用途**：把「多人聊天室 ＋ 工作樓」從一句話變成可以動工的形狀。
 > 這裡只寫**判斷與理由**與**格式**，實作細節等動工時再補進 `plan.md`。
@@ -219,6 +224,7 @@ chats/<角色>/<roomId>/chat.jsonl
 | `merge` | 把多條線合流成一個輸入（並聯的收斂點） | `separator`、`label`（要不要標「誰說的」） | 文字 |
 | `director` | **統一模型**：吃上游全部輸出，寫出劇情 | `prompt`、模型、`temperature`／`maxTokens`／`stop` | 文字（可結構化，見 §7.3） |
 | `tool` | 判定：骰子／成功率／條件分支 | `tool`、`expr`、`on`（接在哪個節點之後） | 文字 ＋ `ok`（走哪一條線） |
+| `plugin` | **機制插件**（2.30 實作）：呼叫 `plugins/<id>.mjs`，讀 state／game、回傳文字與變更；不呼叫模型 | `plugin`（插件 id） | 文字（可空）＋ 已套用的變更（run log） |
 | `output` | 寫回 `chat.jsonl` | `speakers`（要不要依 `name` 拆成多則） | — |
 
 **為什麼 `cast` 不叫 `character`**：這間酒館的「角色」在 UI 上叫**卡司**（🎭），
@@ -341,6 +347,6 @@ chats/<角色>/<roomId>/chat.jsonl
 | 圖上的**迴圈**／迭代節點 | 沒有迴圈就已經能做使用者描述的全部流程；有迴圈＝要處理終止條件 |
 | 畫布**縮放** | 平移就夠用；縮放要處理座標換算與線寬，風險大於價值 |
 | **自動排版**（auto-layout） | 圖是使用者自己拉的，位置就是他的記憶 |
-| 每個節點**各選一個 provider／model** | v1 沿用每房／每節點一層就好（DSH 的模型 chip 已經在 room 層） |
+| ~~每個節點**各選一個 provider／model**~~ | ✅ **2.30.0 完成**：`cast`／`discuss`／`judge`／`system` 的 `config.model`（`provider/model`）＋`config.effort`。⚠️ 模型仍然是 **session 級**的（DSH 的 `modelSelection` 投影）：同一張卡被兩顆節點指定不同模型時會互相蓋掉，`validateWorkflow()` 會警告；節點專屬 session（`judge`／`system`）沒有這個問題 |
 | 圖的**版本控制／diff** | run log 已經能「重播」，先不要做分支 |
 | 把工作樓**匯出成別的格式**（ComfyUI 的 json） | 我們的節點語意跟它不一樣，硬對應只會兩邊都不像 |

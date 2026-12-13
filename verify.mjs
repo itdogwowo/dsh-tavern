@@ -138,6 +138,37 @@ if (existsSync(agentPath)) {
     }
   }
   check('宿主半零執行期依賴（只用 node: 與相對路徑）', offenders.length === 0, offenders.join(' | '))
+
+  /**
+   * 上面的檢查只掃**字面量** `import('x')`。但零依賴還有一個更隱蔽的漏洞：
+   * 變數 specifier 的 `import(somePath)` 在啟動時不會被解析，所以 loader 不會炸
+   * ——它卻可以在執行期載入任意檔案。這條路 **2.30 的插件載入器需要**（那是
+   * 使用者自己的 `.mjs`），所以不能全禁；要禁的是「它出現在別的地方」。
+   *
+   * 規則：整個 `lib/` 只准有 **一次** 變數 specifier 的動態 import，而且在
+   * `index.js` 的 `loadPluginModule()` 裡（specifier 由 `pathToFileURL` 產生、
+   * 路徑先過 `resolveWithin`）。
+   */
+  /**
+   * 掃之前先去掉註解——不然「文件裡解釋動態 import 的那一段」會被自己的
+   * 檢查抓到（第一次寫這條就是這樣紅的）。只做足夠這一條用的粗略去除：
+   * 區塊註解整段去掉、行註解去掉但避開 `http://` 這種網址。
+   */
+  const stripCommentsForScan = (text) =>
+    text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1')
+  const variableImports = []
+  for (const name of hostFiles) {
+    const text = stripCommentsForScan(readFileSync(join(libDir, name), 'utf8'))
+    for (const match of text.matchAll(/\bimport\(\s*(?!['"])/g)) {
+      const line = text.slice(0, match.index).split('\n').length
+      variableImports.push(name + ':' + String(line))
+    }
+  }
+  check(
+    '變數 specifier 的動態 import 只准出現在插件載入器',
+    variableImports.length === 1 && variableImports[0].startsWith('index.js:'),
+    variableImports.join(', '),
+  )
   check('lib/ 內有可檢查的宿主檔案', hostFiles.length > 0, hostFiles.join(','))
 
   /**

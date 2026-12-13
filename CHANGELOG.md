@@ -2,6 +2,93 @@
 
 版本號照 [Semantic Versioning](https://semver.org/lang/zh-TW/)。
 
+## 2.30.0 — 機制插件 ＋ 每節點模型：把「中間的機制」接起來
+
+使用者的要求：
+
+> 目標是模擬角色扮演遊戲，可能會寫劇本可能會寫機制…框架好像七七八八了，
+> 但總覺得中間的機制沒有連接得很好，工作流就是這裏欠缺的地方。
+> 需要一些東西：能夠動態轉用模型的能力、寫插件的能力等等。
+
+先做了三份審計（工作流執行器／機制連結／DSH 的模型與插件能力），結論寫成
+**`docs/rpg-simulator-plan.md`**：資料層、節點、UI 都不缺，缺的是「什麼東西能改什麼」
+——`judge` 只寫 state、`game` 只寫 game、`output` 只寫對話，三者唯一的交會是
+「節點之間的文字」，所以數值與狀態只能被描述，不能被當成因果。
+
+### 這一輪做什麼
+
+- **🧩 機制插件節點（`plugin`）＋ `<酒館>/plugins/<id>.mjs`**：使用者自己寫一個
+  小模組，工作流就能多一種動作。契約：`export function run(ctx)`，`ctx` 給
+  `input`／`upstream`／`config`／`state`／`game` 的**唯讀複本**；回傳
+  `{ text, state, game, log }`。宿主半載入模組、套用 state patch 與 game 動作，
+  文字流給下游。失敗（throw／找不到／超過 5 秒）只讓那一顆節點失敗，整輪照跑。
+  契約與安全邊界：**`docs/plugin-plan.md`**。
+- **每個節點自己的模型**：`cast`／`discuss`／`judge`／`system` 節點多了
+  `config.model`（`provider/model`）與 `config.effort`。送 prompt 之前透過宿主半
+  的 `model.select` 換那一顆 session 的模型（**不動使用者的 profile 預設模型**
+  ——那一個 side effect 是 DSH 的模型 chip 才該有的）。留空＝跟房間層，零回歸。
+- **驗證**：`validateWorkflow()` 會警告「只寫模型 id」／「effort 沒 model」／
+  「同一張卡被指定兩個不同模型（同一輪會互相蓋掉）」——這些都是「填了但沒生效」
+  的典型形狀，寧可先說。
+
+### 為什麼不是 DSH bundle
+
+DSH 的插件是 profile 級：裝一次、要重啟、影響所有 session；而「機制」是一間酒館／
+一條 campaign 的資產。所以插件住在酒館資料夾裡，改一個檔案就生效，跟
+`game.json`／`worldbook` 同一個生命週期（`docs/plugin-plan.md` §1）。
+
+### 審計順手發現、但**這一輪沒有改**的（寫進缺口文件）
+
+- `judge` 讀不到 `game`、`lib/game.js` 的 `gameBrief(all:true)` 從來沒有被呼叫過
+  ——「給裁定者看全部數值」的橋只做了一半。
+- `game` 判定的 `success` 只進 `meta.results`，**沒有任何下游消費者**。
+- `edge.port` 只保留不清洗、`tool`／`history`／`merge`／`director` 沒有型別、
+  `onError: stop` 沒有、run log 檢視 UI／重播／畫布縮放沒有。
+- 下一步排序（P1–P5）見 `docs/rpg-simulator-plan.md`。
+
+### 出貨前審查（對抗式）抓到並修掉的
+
+一個獨立 reviewer 對著 diff 找 bug，實際抓到六個「會安靜壞掉」的：
+
+- **插件 `game` 動作的結果與失敗原因整段消失**：只回 `game: [{action:'check'}]`
+  的插件，使用者看不到骰幾點。→ 動作結果變成節點 `text`，失敗進 `dropped`／
+  run log（`smoke.mjs` ⑩ 新增斷言）。
+- **5 秒逾時沒有涵蓋「載入」**：插件頂層 `await` 卡住時 `plugin.run` 永遠不
+  settle。→ 載入＋`run()` 同一個 race。
+- **同層兩顆插件互相覆蓋**：`插件A → 插件B` 並聯時，read→write 沒有鎖，後寫的
+  蓋掉先寫的而兩顆都回報成功。→ 同一間房的寫入排隊（`withRoomWriteLock`）。
+- **驗證漏了最常見的撞模型情況**：兩顆「沒填卡」的裁定／兩顆「沒填成員」的多輪
+  交談，執行時共用同一顆 session，但驗證把它們當成不同 session → 不警告。
+  → session 身分跟執行器對齊（無卡 judge＝`__judge__`、無成員 discuss＝房間成員）。
+- **舊宿主沒有 `plugin.list` 時，面板說「還沒有插件」**（明明放了檔案）。
+  → 改成「讀不到插件清單（請重啟 dsh web）」。
+- **清洗器自己的 dropped 沒有上限**：五萬個未知鍵會吐 9MB 回RPC；
+  getter 丟錯會裸穿出去。→ 回報上限、稀疏陣列先切、外層 try/catch。
+
+另補：`verify.mjs` 新增「變數 specifier 的動態 import 只准出現在插件載入器」
+（把 2.30 的例外釘成唯一例外）；`mtime` 快取鍵不再取整；思考強度先對模型目錄
+驗（打錯字在送出前就報錯）；插件寫的 `state` 會同步回客戶端（同一輪後面的裁定
+看得到）。
+
+### 測試
+
+- 新增 **`test-plugin.mjs`**（純函式：id／notes／回傳清洗／上限／路徑安全）。
+- `test-workflow`：節點清單契約、**6g2 插件與每節點模型**（進計畫、半成品只警告、
+  模型格式、同卡撞模型）。
+- `test-client`：**9n 插件節點**（不呼叫模型、餵對參數、失敗不中斷）、
+  **9o 每節點模型**（參數、同組合不重打、換模型重套、壞設定只讓那一顆失敗）、
+  14q 面板（＋ 插件、模型欄）。
+- `smoke`：真的 HTTP 走一圈 `plugin.list`（不執行模組）／`plugin.run`
+  （真的載入 `.mjs`、真的改 state／game、找不到／throw／沒有 run 都回 ok:false）、
+  `model.select` 的降級。
+- `npm test` 全綠；`verify.mjs` 的零依賴檢查維持（動態 `import()` 只出現在
+  插件載入器，specifier 由 `pathToFileURL` 產生）。
+
+⚠️ 前端（`lib/client.js`）、宿主半（`lib/index.js`）都改了：
+**重啟 `dsh web`，再 F5**（版本三面 2.30.0）。
+
+---
+
 ## 2.29.0 — 工作流＝總控台：狀態與裝備併進工作流 UI
 
 使用者的要求：

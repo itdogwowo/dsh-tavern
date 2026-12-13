@@ -1,4 +1,4 @@
-# 🏮 dsh-tavern — 酒館模式（v2.29.0）
+# 🏮 dsh-tavern — 酒館模式（v2.30.0）
 
 > **接手開發的人先讀 [`docs/plan.md`](docs/plan.md)**——狀態、環境、下一步都在那裡。
 > 這一份是給使用者看的。
@@ -213,6 +213,56 @@ art/tavern/店面.png                   ← 這間酒館自己的店面／背景
   模型不需要記得三小時前撿到什麼。
 - 🕸️ 工作樓右側可以看派生值、穿脫裝備、使用消耗品；目錄與基礎值可以直接手改 JSON。
 - 設計與動作語意：[docs/game-plan.md](docs/game-plan.md)。
+
+## 機制插件：寫在 `plugins/` 的 `.mjs`（2.30）
+
+🕸️ 工作樓多一顆 **🧩 機制插件** 節點。它**不呼叫模型**，而是把這一輪交給你自己寫的一個小模組——條件觸發、骰池、經濟、關係、任務進度，都可以寫成插件，不必改插件本體：
+
+```
+<酒館>/plugins/骰池.mjs        ← 一個檔案＝一個插件（只收 .mjs）
+<酒館>/plugins/notes.json     ← 可選：{ "骰池": "一句話說明" }（只給人看）
+```
+
+```js
+// <酒館>/plugins/骰池.mjs
+export const meta = { name: '骰池', desc: '2d6＋修正，回報成功數' }
+
+export function run(ctx) {
+  // ctx.input    這一輪使用者說的話
+  // ctx.upstream 直接上游節點的文字
+  // ctx.state    state.json 的複本    ctx.game  game.json 的複本
+  // ctx.config   這個節點的 config    ctx.room / ctx.character / ctx.now
+  const roll = () => 1 + Math.floor(Math.random() * 6)
+  const total = roll() + roll() + Number(ctx.config.mod || 0)
+  return {
+    text: '骰出 ' + total + (total >= 8 ? '：成功' : '：失敗'),
+    state: { scene: { tension: 0.7 } },                      // 同 state.apply 的 patch
+    game: [{ action: 'adjust', card: '老闆娘', stat: 'hp', delta: -3 }],  // 同 game.apply 的動作
+    log: ['2d6＋' + String(ctx.config.mod || 0)],            // 只進執行紀錄
+  }
+}
+```
+
+- **它站在哪裡**：`judge`（裁定）之後、`output`（寫進對話）之前最好用——條件成立就改場景與數值，把發生的事寫成 `text` 交給下游。
+- **只改資料、不寫對話**：跟 `game` 節點同一個規矩；要讓玩家看到，就把輸出接去 `judge`／`output`。
+- **失敗不中斷**：插件 throw／找不到／超過 5 秒，只讓那一顆節點失敗，整輪照跑，原因寫進執行紀錄。
+- **⚠️ 安全邊界**：插件是**你自己寫的程式**，跑在 `dsh web` 的行程裡、以你的權限執行，**沒有沙箱、不經審批**。只放你信任的檔案；要停用就刪檔或把節點拿掉。酒館的 persona session 工具被遮罩，所以**模型不能在對話裡自己寫插件**——檔案由你（或你授權的主 agent）放進去。
+- 清單頁**不執行**模組（只讀檔名與 `notes.json`）：按了送出、輪到那一顆節點才會載入。
+- 契約、安全的完整說明與三個範例：[docs/plugin-plan.md](docs/plugin-plan.md)。
+
+## 每節點模型：裁定用強的、角色用便宜的（2.30）
+
+工作樓每一顆**會呼叫模型**的節點（角色／多輪交談／裁定／系統角色）都可以有自己的模型，面板最下面兩格：
+
+- **模型**：`provider/model`（例如 `deepseek/deepseek-chat`）。只寫模型 id 也可以——但同名模型多於一個就會失敗（訊息會叫你寫完整）。
+- **思考強度**：例如 `high`；要跟模型一起填，留空＝那個模型的預設。填錯（目錄沒有的等級）會在送出前就報錯並列出合法值。
+
+- 留空＝跟這一間房的模型 chip（零回歸）。
+- **不會改到你 profile 的預設模型**（切換時會先記住、換完放回去）。
+- ⚠️ 模型是**session 級**的（DSH 的 `modelSelection` 記在 session 上）：
+  - 同一張卡被兩顆節點指定不同模型時，同一輪會互相蓋掉——存檔時會先警告。
+  - 節點用的 session 跟那一間房的一般對話是**同一顆**（同一張卡），所以節點用過的模型會留在 session 上（房間的模型 chip 之後會顯示它；想回房間預設就在 chip 重新選）。
+- 換模型的成本是切換當下的一次選擇，不是每一輪都重選（10 分鐘內同一個組合不重打）。
 
 ## 附件：訊息裡夾帶的圖片與檔案
 
@@ -629,7 +679,7 @@ DSH 的 `agentPresets` 名冊註冊，id 是 `dsh-tavern`）。DSH 0.2 起 prese
 ## 開發
 
 ```sh
-npm test          # 十三支測試
+npm test          # 全部測試（底下每一支都會跑）
 npm run verify    # 只跑安裝前檢查
 ```
 
@@ -638,7 +688,8 @@ npm run verify    # 只跑安裝前檢查
 | `verify.mjs` | manifest／bundle 契約、**三個面各自的最小依賴**、**零執行期依賴**、版本標記 |
 | `test-worldbook.mjs` | 世界書觸發：兩種方言、四種 `selectiveLogic`、整詞、預算、注入保真度、**`scanDepth`／`probability`／遞迴** |
 | `test-agent.mjs` | Agent 面：`{{}}` 陷阱、mtime 熱重載、session 綁定、世界書注入、工具遮罩、**角色狀態與房間圖在 pre-step 注入、合成角色的內建系統卡（2.27）** |
-| `test-workflow.mjs` | 工作樓：預設圖＝現在的行為、清洗／驗證／拓撲、檔案層、執行紀錄、多人 cast、**狀態模型／`state.json`／合卡、discuss／judge／system／image 與 card 的圖層（2.27）**、**裝備與數值的派生／穿脫守恆／判定／回合效果（2.28）** |
+| `test-workflow.mjs` | 工作樓：預設圖＝現在的行為、清洗／驗證／拓撲、檔案層、執行紀錄、多人 cast、**狀態模型／`state.json`／合卡、discuss／judge／system／image 與 card 的圖層（2.27）**、**裝備與數值的派生／穿脫守恆／判定／回合效果（2.28）**、**插件節點與每節點模型的驗證（2.30）** |
+| `test-plugin.mjs` | 機制插件的純函式層：id／檔名規則、`notes.json` 清洗、`run()` 回傳值的清洗與上限、路徑安全（2.30） |
 | `test-preset.mjs` | 插件自己註冊 preset：**名冊上的 `register`（子外掛是 `file://` 絕對路徑）**／冪等／舊目錄退路／`status`／`remove` |
 | `test-memory.mjs` | 記憶的純函式：front matter 往返（冒號／引號／extras 保留）、正規化、預算與三堆共用、`inherit`、房間設定 |
 | `smoke.mjs` | 宿主半：掛載、空酒館街、**新增＝建立結構**、檔案 API、插圖 API、**刪到最後一張不留指向空氣的主圖**、舊版殘留辨識、**跨半 op 契約**、session 對照表、移除不刪檔、**刪除對話**、原子寫入（真的 SIGKILL 一次）、來源圍籬、PNG 卡、**state.*／game.* 走真的 HTTP（2.27／2.28）** |

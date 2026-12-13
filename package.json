@@ -1,6 +1,6 @@
 {
   "name": "dsh-tavern",
-  "version": "2.29.0",
+  "version": "2.30.0",
   "description": "酒館模式：一條酒館街＝一個資料夾（也是唯一的 DSH 工作區），每間酒館住它底下的子資料夾；新增時建立人物卡／世界書／對話／設定的結構，UI 只讀寫這些檔案",
   "license": "MIT",
   "author": "itdogwowo",
@@ -35,6 +35,7 @@
     "lib/neural.js",
     "lib/worldbook.js",
     "lib/workflow.js",
+    "lib/plugin.js",
     "lib/state.js",
     "lib/game.js",
     "samples/characters/老闆娘.png",
@@ -46,7 +47,7 @@
   ],
   "scripts": {
     "verify": "node verify.mjs",
-    "test": "node verify.mjs && node test-pngcard.mjs && node test-worldbook.mjs && node test-agent.mjs && node test-preset.mjs && node test-samplers.mjs && node test-render.mjs && node test-memory.mjs && node test-search.mjs && node test-vector.mjs && node test-neural.mjs && node test-workflow.mjs && node smoke.mjs && node test-workspace.mjs && node test-registry.mjs && node test-client.mjs",
+    "test": "node verify.mjs && node test-pngcard.mjs && node test-worldbook.mjs && node test-agent.mjs && node test-preset.mjs && node test-samplers.mjs && node test-render.mjs && node test-memory.mjs && node test-search.mjs && node test-vector.mjs && node test-neural.mjs && node test-workflow.mjs && node test-plugin.mjs && node smoke.mjs && node test-workspace.mjs && node test-registry.mjs && node test-client.mjs",
     "bench": "node bench/storage-bench.mjs"
   },
   "keywords": [

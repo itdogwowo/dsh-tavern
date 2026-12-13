@@ -38,6 +38,7 @@
 | `judge` | 任何上游 | 裁定後的敘事 | 「中間要有裁判／系統調整參數」 |
 | `system` | 任何上游 | 那個系統角色的文字 | 旁白、世界反應、規則、主持人 |
 | `image` | 任何上游 | 沒有正文，只有 `meta.media` | 把房間裡的一張圖掛到這一輪的輸出 |
+| `plugin`（2.30） | 任何上游 | 插件回傳的文字 | 機制插件：呼叫 `plugins/<id>.mjs`，讀 state／game、回傳文字與變更（見 `docs/plugin-plan.md`） |
 | `output` | 任何上游 | 寫進 `chat.jsonl` | 圖的終點；`card` 模式＝一張卡 |
 
 `input` 與 `output` 仍然各只有一顆（`output` 可以有很多上游）。
