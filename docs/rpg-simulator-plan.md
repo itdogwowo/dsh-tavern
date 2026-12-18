@@ -1,5 +1,19 @@
 # RPG 模擬器：缺口檢視與路線圖（2.30.0）
 
+> **2026-12-14（2.31.0）更新**：先做了「文字冒險工作台」的房間 UI 重整
+> （遊玩／導演分層、舞台 HUD、劇本層 `story.json`、角色資料與物品目錄編輯、
+> run log 檢視 UI、角色單獨交談）。劇本層只做到**手動換幕**——條件進場、
+> 自動換幕仍屬 P4。**P1（`judge` ↔ 數值閉環）仍是下一個工作包**，沒有被這一版取代。
+> 詳細取捨見 `docs/adventure-console-plan.md`。
+>
+> **2026-12-14（2.32.0）追加**：「工作樓」統一改回「工作流」；酒館頁的
+> 「🎲 建立示範遊戲」會建立村長阿福 NPC＋新手村／第一關兩幕＋物品數值＋工作流
+> （`tavern.demo`）。NPC 的場景範圍目前寫在劇本的 `cast`／`notes`，**不是硬性節點鎖**。
+>
+> **2026-12-14（2.33.0）追加**：`dispatch`（智能分派）節點——用小型路由模型把
+> 玩家輸入按時間分成不同角色的 directive，角色依序收到不同提示詞。它是路由，
+> **不是條件分支**；P1 仍是下一個工作包。契約見 `docs/dispatch-plan.md`。
+>
 > **這份文件是檢視，不是感想。** 每一條「缺」都附程式碼位置；行號只是導覽，
 > 程式碼改了以後以**函式名**為準。
 >
@@ -23,7 +37,7 @@
 
 | # | 要的東西 | 2.30.0 的答案 | 還缺什麼 |
 |---|---|---|---|
-| 1 | **寫劇本** | `state.json` 的 `scene` 六格 ＋ 對話歷史 | 沒有場景／章節結構（見 §5 P4） |
+| 1 | **寫劇本** | 2.31 起有 `story.json`（章節／目標／節拍）＋ 手動換幕 | 條件進場、自動換幕、分支（見 §5 P4） |
 | 2 | **寫機制** | `plugin` 節點 ＋ `<酒館>/plugins/<id>.mjs`（`docs/plugin-plan.md`） | 規則層 `when → then`（P3） |
 | 3 | **中間沒連接好** | 插件是「裁定之後、輸出之前」的第一個通用接點 | 三個寫入端仍互不相通（§2）；圖上沒有條件分支（P2） |
 | 4 | **動態轉用模型** | `cast`／`discuss`／`judge`／`system` 的 `config.model`＋`config.effort`（§4.2） | 成本／用量顯示不在這條線上 |
@@ -56,7 +70,7 @@
 
 | 資料 | 形狀 | 誰寫 | 誰讀 |
 |---|---|---|---|
-| `state.json` | `{scene:{location,time,weather,mood,tension,plot,flags?}, characters:{卡:{mood,intent,plot,trust,goal,secret,status,flags?}}}`；純量、`trust` 是 0–1 單向純量（`lib/state.js:55`／`:58`） | `judge` 節點（`state.apply`，`lib/client.js:3340`）＋工作樓右側狀態欄 | Agent 面每請求注入該角色摘要（`lib/agent.js:498`）；`judge` 提示詞；🪞 面板 |
+| `state.json` | `{scene:{location,time,weather,mood,tension,plot,flags?}, characters:{卡:{mood,intent,plot,trust,goal,secret,status,flags?}}}`；純量、`trust` 是 0–1 單向純量（`lib/state.js:55`／`:58`） | `judge` 節點（`state.apply`，`lib/client.js:3340`）＋工作流右側狀態欄 | Agent 面每請求注入該角色摘要（`lib/agent.js:498`）；`judge` 提示詞；🪞 面板 |
 | `game.json` | `{items, characters:{卡:{base, equipment, inventory, effects}}, log}`；派生值不落地（`docs/game-plan.md` §2） | `game` 節點（`game.apply`，`lib/client.js:3406`）＋🎒 裝備欄 | Agent 面每請求注入該角色裝備摘要（`lib/agent.js:504`）；`game.read` 節點；🎒 面板 |
 | `chat.jsonl` | SillyTavern 格式，一則一行 | 工作流裡**只有 `output` 節點**會寫（`room.append`，`lib/client.js:3699`；沒有工作流的單人對話也是同一支 op） | Agent 面（session 歷史）、對話頁、匯出 |
 | `runs/<runId>.jsonl` | 每節點一行：`{node,type,at,ms,failed,detail,in,out,card}`（沒有 `seq`、沒有 `meta`） | 執行器（`run.append`，`lib/client.js:3001`） | **客戶端沒有讀它**（後端 `run.list`／`run.read` 已有，見 P2） |

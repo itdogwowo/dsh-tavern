@@ -657,6 +657,23 @@ console.log('1. 匯出 OK — build =', AGENT_BUILD)
     }),
   )
   writeFileSync(
+    join(root, 'rooms', 'night', 'story.json'),
+    JSON.stringify({
+      title: '雨夜借宿',
+      activeSceneId: 's1',
+      scenes: [
+        {
+          id: 's1',
+          title: '進店',
+          summary: '推門而入',
+          goal: '說服老闆娘讓你留宿',
+          beats: ['敲門', '試探'],
+          notes: '老闆娘今天心情不好',
+        },
+      ],
+    }),
+  )
+  writeFileSync(
     join(root, '.sessions', `${SID}.json`),
     JSON.stringify({ sessionId: SID, character: '老闆娘', room: 'night', chat: '夜晚' }),
   )
@@ -704,6 +721,10 @@ console.log('1. 匯出 OK — build =', AGENT_BUILD)
   assert.ok(injected.includes('# 你的裝備與數值'), '角色要看得到自己的裝備／數值：' + injected)
   assert.ok(injected.includes('攻擊：7'), '派生值要算進去（5 ＋ 鐵劍 2）')
   assert.ok(injected.includes('武器：鐵劍'), '裝備欄要進來')
+  assert.ok(injected.includes('# 這一幕'), '角色要看得到目前劇本的一幕：' + injected)
+  assert.ok(injected.includes('這一幕的目標：說服老闆娘讓你留宿'), '角色要知道這一幕的目標')
+  assert.equal(injected.includes('敲門'), false, '角色不該提前看到導演的劇情節拍')
+  assert.equal(injected.includes('導演備註'), false, '角色不該看到導演備註')
   assert.equal(one.messages[0].content[1].text, '今天怎麼樣？', '使用者的話仍然在後面')
 
   // ② 合成角色（裁定者）：**不注入「你自己的狀態」**，但房間圖清單還是要（它會寫敘事）
@@ -713,6 +734,10 @@ console.log('1. 匯出 OK — build =', AGENT_BUILD)
   assert.equal(sysInjected.includes('# 你現在的狀態'), false, '合成角色沒有「自己的角色狀態」')
   assert.equal(sysInjected.includes('# 你的裝備與數值'), false, '合成角色也沒有「自己的裝備與數值」')
   assert.ok(sysInjected.includes('雨夜.png'), '但房間圖清單仍然要（裁定者會用到）')
+  assert.ok(sysInjected.includes('# 這一幕'), '系統角色（裁定者）要看得到劇本')
+  assert.ok(sysInjected.includes('場景梗概：推門而入'), '裁定者要看得到場景梗概')
+  assert.ok(sysInjected.includes('1. 敲門'), '裁定者要看得到劇情節拍')
+  assert.ok(sysInjected.includes('導演備註：老闆娘今天心情不好'), '裁定者要看得到導演備註')
 
   // ③ 合成角色的系統卡：不是空白，也不是某張人物卡
   assert.equal(isSystemRole('__judge__'), true)

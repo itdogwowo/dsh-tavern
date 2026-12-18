@@ -131,7 +131,7 @@ UI 叫「房間／包廂」，資料夾叫 `chats/`；`room.json` 是設定、`c
 │       ├── chat.jsonl                  ← 對話（ST 格式，一行一則）
 │       ├── art/                        ← 這一間房的圖
 │       ├── files/                      ← 訊息附件
-│       └── runs/                       ← 工作樓執行紀錄（可丟）
+│       └── runs/                       ← 工作流執行紀錄（可丟）
 ├── art/                                ← 角色／世界書／店面的圖
 ├── workflows/
 └── .sessions/<sessionId>.json          ← session → 房間（agent 用的反向索引）
@@ -180,7 +180,7 @@ UI 叫「房間／包廂」，資料夾叫 `chats/`；`room.json` 是設定、`c
   （改設定、丟圖都會動到資料夾 mtime，排序會亂跳）。
 - 名稱重複：id 才是身分；UI 可以在撞名時補上短後綴，但**不要**用名稱當 key。
 - 對話頁的「這一間房有誰」讀 `cast`；`cast` 空＝只有 `host`。
-- 送訊息那條路用**房主**的 session；工作樓的每顆角色節點用它自己的 session。
+- 送訊息那條路用**房主**的 session；工作流的每顆角色節點用它自己的 session。
 
 ## 5. 真相、複本與失敗
 

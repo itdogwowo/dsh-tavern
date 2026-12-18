@@ -1371,6 +1371,20 @@ try {
     assert.equal(survived.length, 4, '壞行跳過，好的那則還是要讀到')
     assert.equal(survived[3].text, '好的')
 
+    // 2.31：單獨對話通道（extra.channel）。舊訊息沒有這個欄位＝空字串（一般劇情）。
+    await ws.appendRoomMessages('老闆娘', room, [
+      { name: '你', isUser: true, text: '小聲問她…', channel: '老闆娘' },
+      { name: '老闆娘', isUser: false, text: '（壓低聲音）別讓他知道。', channel: '老闆娘' },
+    ])
+    const withChannel = await ws.readRoomMessages('老闆娘', room)
+    const last = withChannel[withChannel.length - 1]
+    assert.equal(last.channel, '老闆娘', '單獨對話的對象要活得過重新整理')
+    assert.equal(withChannel[withChannel.length - 2].channel, '老闆娘')
+    assert.equal(withChannel[0].channel, '', '舊的一般訊息＝沒有單獨對象')
+    const rawLines = (await readFile(file, 'utf8')).split('\n').filter((line) => line !== '')
+    const lastRecord = JSON.parse(rawLines[rawLines.length - 1])
+    assert.equal(lastRecord.extra.channel, '老闆娘', '寫在 SillyTavern 的 extra 自由欄位')
+
     console.log('15. 房間訊息 OK — 追加不覆蓋、空輸入不寫、壞行跳過、不存在時報錯')
   }
 
@@ -1498,6 +1512,16 @@ try {
     assert.equal(afterTrim.removed, 1, '第三個投影要被清掉')
     const left = (await readdir(made.dir)).sort()
     assert.deepEqual(left, ['000001.md', '000002.md', '筆記.md'], '⚠️ 只清我們的檔名，使用者的筆記要留著')
+
+    // 2.31：單獨對話的 channel 也要出現在投影的 front matter（原文照抄，不是解析）。
+    await ws.appendRoomMessages('老闆娘', room, [
+      { name: '你', isUser: true, text: '（小聲）只跟妳說。', channel: '老闆娘' },
+    ])
+    const madePrivate = await ws.projectRoomTurns('老闆娘', room)
+    assert.equal(madePrivate.count, 3)
+    const privateTurn = await readFile(join(made.dir, '000003.md'), 'utf8')
+    assert.match(privateTurn, /channel: "老闆娘"/, '投影要看得出是單獨對誰說的')
+    assert.equal(/channel:/.test(await readFile(join(made.dir, '000002.md'), 'utf8')), false, '一般訊息不要多寫 channel')
 
     // 路徑跳脫：房間 id 會變成資料夾名，`../` 一定要擋下來。
     await assert.rejects(() => ws.projectRoomTurns('老闆娘', '../escape'), /房間|路徑/, '不安全的路徑要拒絕')

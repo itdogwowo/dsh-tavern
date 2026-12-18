@@ -1,8 +1,8 @@
 /**
- * 工作樓（節點圖）的測試。
+ * 工作流（節點圖）的測試。
  *
  * 這一塊最怕的四件事：
- *   1. **預設圖與現在的行為不一致**——使用者打開工作樓看到的那張圖，跑起來必須
+ *   1. **預設圖與現在的行為不一致**——使用者打開工作流看到的那張圖，跑起來必須
  *      **就是**他現在的單人對話。不一致＝他以為自己在看自己的對話，其實不是。
  *   2. **壞掉的圖讓人打不開**——圖是使用者會手改的檔案（跟 `room.json` 一樣），
  *      為了一個打錯的字讓整頁炸掉是最糟的失敗方式。所以清洗要**丟掉並回報**。
@@ -54,6 +54,7 @@ import {
   gameBrief,
   normalizeGame,
 } from './lib/game.js'
+import { STORY_FILE, emptyStory } from './lib/story.js'
 
 /* --------------------------- 1. 預設圖＝現在的行為 ------------------------- */
 
@@ -523,13 +524,13 @@ import {
       '不認得的要回報：' + JSON.stringify(saved.dropped),
     )
 
-    // 這一間房的工作樓預設圖要照成員畫
+    // 這一間房的工作流預設圖要照成員畫
     const graph = await ws.roomWorkflow('老闆娘', roomId)
     assert.equal(graph.source, 'default')
     assert.deepEqual(
       graph.workflow.nodes.filter((node) => node.type === 'cast').map((node) => node.config.card),
       ['老闆娘', '酒保'],
-      '⚠️ 多人房間打開工作樓＝看到「這一間房有誰」',
+      '⚠️ 多人房間打開工作流＝看到「這一間房有誰」',
     )
 
     // 空陣列＝回到單人房
@@ -718,12 +719,173 @@ import {
   }
 }
 
+/* ----------------- 6f2. 劇本層與換幕（2.31，workspace 檔案層） ---------------- */
+
+{
+  const root = mkdtempSync(join(tmpdir(), 'dsh-tavern-story-'))
+  try {
+    const ws = new TavernWorkspace(root)
+    await ws.ensure()
+    const created = await ws.createRoom('老闆娘', '劇本房')
+    const roomId = created.room
+
+    // 讀取不建檔：沒有劇本就是空劇本，而且不幫你生出 story.json
+    const missing = await ws.readRoomStory('老闆娘', roomId)
+    assert.equal(missing.exists, false)
+    assert.deepEqual(missing.story, emptyStory())
+    assert.equal(existsSync(join(root, 'rooms', roomId, STORY_FILE)), false, '讀劇本不可以建立 story.json')
+
+    // 先放一份角色狀態：換幕只動 scene，不可以洗掉角色的心情／秘密。
+    await ws.writeRoomState('老闆娘', roomId, {
+      scene: { location: '街上', mood: '平靜', plot: '舊的劇情走向' },
+      characters: { 老闆娘: { mood: '警戒', intent: '試探' } },
+    })
+
+    const saved = await ws.writeRoomStory('老闆娘', roomId, {
+      title: '雨夜借宿',
+      premise: '暴雨之夜，有人敲門。',
+      scenes: [
+        {
+          id: 's1',
+          title: '進店',
+          summary: '推門而入',
+          goal: '說服老闆娘讓你留宿',
+          location: '酒館大廳',
+          time: '深夜',
+          weather: '雨',
+          mood: '緊繃',
+          tension: 0.4,
+          beats: ['敲門', '試探'],
+          cast: ['老闆娘'],
+          notes: '她今天心情不好',
+        },
+        { id: 's2', title: '後巷', location: '後巷', tension: 0.7 },
+      ],
+    })
+    assert.equal(saved.story.title, '雨夜借宿')
+    assert.equal(saved.story.scenes.length, 2)
+    assert.equal(typeof saved.story.updatedAt, 'string', '寫入要補 updatedAt')
+    assert.equal(existsSync(join(root, 'rooms', roomId, STORY_FILE)), true)
+
+    const read = await ws.readRoomStory('老闆娘', roomId)
+    assert.equal(read.exists, true)
+    assert.equal(read.story.activeSceneId, '', '沒指定目前場景就是空的')
+
+    // 設為目前場景：activeSceneId ＋ state.json 的 scene（goal → plot）
+    const activated = await ws.activateRoomScene('老闆娘', roomId, 's1')
+    assert.equal(activated.story.activeSceneId, 's1')
+    assert.equal(activated.story.scenes[0].title, '進店')
+    assert.equal(activated.state.scene.location, '酒館大廳')
+    assert.equal(activated.state.scene.time, '深夜')
+    assert.equal(activated.state.scene.weather, '雨')
+    assert.equal(activated.state.scene.mood, '緊繃')
+    assert.equal(activated.state.scene.tension, 0.4)
+    assert.equal(activated.state.scene.plot, '說服老闆娘讓你留宿', '目標要成為模型的劇情走向')
+    assert.equal(activated.state.characters['老闆娘'].mood, '警戒', '換幕不可以洗掉角色狀態')
+    assert.equal(activated.state.characters['老闆娘'].intent, '試探', '角色的連續性要留著')
+    assert.ok(activated.changed >= 1)
+
+    const readAgain = await ws.readRoomStory('老闆娘', roomId)
+    assert.equal(readAgain.story.activeSceneId, 's1', '目前場景要存回 story.json')
+    assert.ok(readAgain.brief.includes('這一幕的目標：說服老闆娘讓你留宿'), '角色版摘要要包含目標')
+    assert.equal(readAgain.brief.includes('敲門'), false, '角色版摘要不可以先暴雷節拍')
+    assert.ok(readAgain.directorBrief.includes('場景梗概：推門而入'), '導演版摘要要包含梗概')
+    assert.ok(readAgain.directorBrief.includes('1. 敲門'), '導演版摘要要包含節拍')
+
+    // 不存在的場景：明確失敗，不要安靜地當成換幕成功
+    await assert.rejects(
+      () => ws.activateRoomScene('老闆娘', roomId, 'nope'),
+      /找不到這一幕/,
+    )
+    // 錯了也不該動目前場景
+    assert.equal((await ws.readRoomStory('老闆娘', roomId)).story.activeSceneId, 's1')
+
+    // 壞掉的 JSON：回空劇本 ＋ 一句回報，不丟錯
+    writeFileSync(join(root, 'rooms', roomId, STORY_FILE), '{ 壞掉')
+    const broken = await ws.readRoomStory('老闆娘', roomId)
+    assert.equal(broken.exists, true)
+    assert.deepEqual(broken.story, emptyStory())
+    assert.ok(broken.dropped.some((line) => line.includes('JSON')), '要回報壞檔')
+
+    console.log('6f2. 劇本層 OK — 讀不建檔、整份清洗、換幕寫 state.scene 不洗角色、壞檔不炸')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+/* ------------- 6f3. 新手村示範遊戲（2.32，workspace 安裝流程） ------------- */
+
+{
+  const root = mkdtempSync(join(tmpdir(), 'dsh-tavern-demo-'))
+  try {
+    const ws = new TavernWorkspace(root)
+    await ws.ensure()
+    const demo = await ws.installDemoAdventure()
+
+    assert.equal(demo.demo, true)
+    assert.equal(demo.npc, '村長阿福')
+    assert.equal(demo.story.scenes, 2)
+    assert.equal(demo.cardCreated, true)
+    assert.deepEqual(demo.items.sort(), ['木劍', '粗布衣', '新手藥水'].sort())
+    assert.equal(existsSync(join(root, 'characters', '村長阿福.json')), true, '要建立 NPC 卡')
+    assert.equal(existsSync(join(root, 'rooms', demo.room, 'story.json')), true)
+    assert.equal(existsSync(join(root, 'rooms', demo.room, 'game.json')), true)
+
+    const story = await ws.readRoomStory(demo.character, demo.room)
+    assert.equal(story.story.title, '新手村的第一關')
+    assert.deepEqual(
+      story.story.scenes.map((one) => one.title),
+      ['新手村', '第一關：迷霧林道'],
+    )
+    assert.equal(story.story.activeSceneId, 'scene-village')
+    assert.ok(story.story.scenes[0].notes.includes('活動範圍：新手村'), '示範要清楚標出 NPC 的活動範圍')
+    assert.deepEqual(story.story.scenes[0].cast, ['村長阿福'])
+    assert.deepEqual(story.story.scenes[1].cast, [], '第一關沒有村長——範圍有邊界')
+
+    const state = await ws.readRoomState(demo.character, demo.room)
+    assert.equal(state.state.scene.location, '新手村·村口廣場', '要自動套用第一幕的場景欄位')
+    assert.equal(state.state.scene.plot, '向村長阿福問清楚迷霧林道的事，並準備好補給')
+    assert.equal(state.state.characters['村長阿福'].mood, '和氣但保留')
+
+    const game = await ws.readRoomGame(demo.character, demo.room)
+    assert.equal(Object.keys(game.game.items).length, 3)
+    assert.equal(game.game.characters['村長阿福'].equipment.weapon, '木劍')
+    assert.equal(game.sheets[0].stats.atk, 6, '村長的攻擊要包含木劍 +2')
+
+    const room = await ws.readRoom(demo.character, demo.room)
+    assert.equal(room.host, '村長阿福')
+    assert.equal(room.workflow, demo.workflow)
+    const workflow = await ws.readWorkflow(room.workflow)
+    assert.equal(workflow.workflow.name, '新手村試玩')
+    assert.deepEqual(workflow.workflow.nodes.map((one) => one.type), ['input', 'cast', 'output'])
+    assert.equal(workflow.workflow.nodes[1].config.card, '村長阿福')
+
+    const messages = await ws.readRoomMessages(demo.character, demo.room)
+    assert.equal(messages.length, 1, '要寫入一則開場白')
+    assert.equal(messages[0].name, '村長阿福')
+    assert.ok(messages[0].text.includes('新手村'))
+
+    // 已經有同名 NPC 卡時**不覆蓋**：改過的卡沿用到第二次示範。
+    const custom = await ws.readCharacter('村長阿福')
+    await ws.writeCharacter('村長阿福', { ...custom, description: '我自己改過的村長。' })
+    const second = await ws.installDemoAdventure()
+    assert.equal(second.cardCreated, false, '第二次要沿用已有的卡')
+    assert.notEqual(second.room, demo.room, '每次示範都是一間新房')
+    assert.notEqual(second.workflow, demo.workflow, '工作流 id 帶房間後綴，不蓋舊的')
+    assert.equal((await ws.readCharacter('村長阿福')).description, '我自己改過的村長。', '不可以蓋掉使用者的改動')
+
+    console.log('6f3. 新手村示範 OK — NPC 卡／兩幕劇本／物品數值／工作流／開場白，重開不覆蓋')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
 /* ----------------------- 6g. 2.27 的新節點（圖層） ------------------------- */
 
 {
   assert.deepEqual(
     NODE_TYPES,
-    ['input', 'cast', 'discuss', 'judge', 'game', 'plugin', 'system', 'image', 'output'],
+    ['input', 'cast', 'discuss', 'dispatch', 'judge', 'game', 'plugin', 'system', 'image', 'output'],
     '節點型別是契約：這一份清單改了，客戶端與文件都要一起改',
   )
   assert.deepEqual(parseCastList('A, B、C  A'), ['A', 'B', 'C'], '逗號／頓號／空白都收，去重保序')
@@ -1140,6 +1302,57 @@ import {
 
 /* --------------------------- 7. 節點型別沒有走散 -------------------------- */
 
+/* ------------------- 6j. 智能分派節點（2.33，圖層） ---------------------- */
+
+{
+  const normalized = normalizeWorkflow({
+    nodes: [
+      { id: 'i', type: 'input' },
+      { id: 'dispatch', type: 'dispatch', config: { cast: 'A,B', maxSteps: 2, model: 'p/small', prompt: '被點名才回應' } },
+      { id: 'o', type: 'output' },
+    ],
+    edges: [
+      { from: 'i', to: 'dispatch' },
+      { from: 'dispatch', to: 'o' },
+    ],
+  })
+  assert.equal(normalized.dropped.length, 0, '合法的智能分派圖不該被丟東西')
+  assert.equal(normalized.workflow.nodes[1].type, 'dispatch')
+  assert.equal(normalized.workflow.nodes[1].config.maxSteps, 2)
+  assert.equal(normalized.workflow.nodes[1].config.model, 'p/small')
+  const check = validateWorkflow(normalized.workflow)
+  assert.equal(check.ok, true)
+  assert.equal(
+    check.warnings.some((one) => one.includes('不會呼叫模型')),
+    false,
+    'dispatch 會呼叫路由模型，model 是有意義的',
+  )
+  const plan = planRun(normalized.workflow)
+  assert.equal(plan.ok, true)
+  assert.deepEqual(plan.layers[1].map((one) => one.type), ['dispatch'], '分派節點會進計畫')
+  assert.deepEqual(summarizeWorkflow(normalized.workflow).cards, ['A', 'B'], '清單摘要要算到分派的角色')
+
+  const bad = normalizeWorkflow({
+    nodes: [
+      { id: 'i', type: 'input' },
+      { id: 'dispatch', type: 'dispatch', config: { maxSteps: 99 } },
+      { id: 'o', type: 'output' },
+    ],
+    edges: [
+      { from: 'i', to: 'dispatch' },
+      { from: 'dispatch', to: 'o' },
+    ],
+  }).workflow
+  const badCheck = validateWorkflow(bad)
+  assert.ok(
+    badCheck.warnings.some((one) => one.includes('maxSteps')),
+    '超出 1–8 的 maxSteps 要警告（執行時會夾住）',
+  )
+  console.log('6j. 智能分派節點 OK — 圖層／模型欄／maxSteps 警告／清單角色都對得上')
+}
+
+/* --------------------------- 7. 節點型別沒有走散 -------------------------- */
+
 {
   // 這一份清單是**契約**：`type` 只有這幾種，別的地方（客戶端、文件）都靠它。
   const unique = []
@@ -1150,4 +1363,4 @@ import {
   console.log('7. 節點型別 OK —', NODE_TYPES.join('／'))
 }
 
-console.log('\n全部通過 ✅ 工作樓的圖層與檔案層都對')
+console.log('\n全部通過 ✅ 工作流的圖層與檔案層都對')

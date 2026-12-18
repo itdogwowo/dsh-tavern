@@ -1546,7 +1546,7 @@ function pngCard(entries) {
   console.log('11m. 記憶 OK — 走真的 HTTP：一條一檔、房間設定、刪除與重複刪除都對')
 }
 
-/* --- 11l. 工作樓（workflow）走真的 HTTP 一圈 ------------------------------ */
+/* --- 11l. 工作流（workflow）走真的 HTTP 一圈 ------------------------------ */
 {
   /**
    * 這一條驗的是**「預設圖＝現在的行為」那一句話在 HTTP 這一圈仍然成立**。
@@ -1562,7 +1562,7 @@ function pngCard(entries) {
   const added = await callRpc('tavern.add', { path: flowShop })
   const tavernId = added.value.added.id
 
-  const made = await callRpc('room.create', { id: tavernId, character: '老闆娘', name: '工作樓房' })
+  const made = await callRpc('room.create', { id: tavernId, character: '老闆娘', name: '工作流房' })
   const roomId = made.value.room
 
   // ① 沒有綁圖 ⇒ 回算出來的預設圖，而且**不落地**
@@ -1606,7 +1606,7 @@ function pngCard(entries) {
   assert.equal(nowFile.value.source, 'file', '綁了就跑那一張')
   assert.equal(nowFile.value.workflow.name, '演出')
 
-  // ③ 清單要列得出來（工作樓那一頁用它畫卡片）
+  // ③ 清單要列得出來（工作流那一頁用它畫卡片）
   const listed = await callRpc('workflow.list', { id: tavernId })
   assert.equal(listed.ok, true, 'workflow.list 應該成功：' + listed.error)
   assert.equal(listed.value.length, 1)
@@ -1668,7 +1668,7 @@ function pngCard(entries) {
   assert.deepEqual(
     twoCast.value.workflow.nodes.filter((one) => one.type === 'cast').map((one) => one.config.card),
     ['老闆娘', '酒保'],
-    '⚠️ 多人房間打開工作樓＝看到「這一間房有誰」',
+    '⚠️ 多人房間打開工作流＝看到「這一間房有誰」',
   )
   const castLayers = twoCast.value.plan.layers.filter((one) => one.length > 1)
   assert.equal(castLayers.length, 1, '兩顆角色節點要在同一層（並聯）')
@@ -1740,6 +1740,52 @@ function pngCard(entries) {
   assert.equal(appliedState.value.state.characters['老闆娘'].mood, '動搖')
   assert.equal(appliedState.value.state.characters['老闆娘'].intent, undefined, 'null 要刪欄位')
   assert.ok(appliedState.value.changed >= 2, '要回報變了幾項')
+
+  // ⑧b 劇本層（story.json，2.31）走真的 HTTP 一圈：讀不建檔、寫入、換幕 patch
+  const emptyStory = await callRpc('story.read', { id: tavernId, character: '老闆娘', room: roomId })
+  assert.equal(emptyStory.ok, true, 'story.read 應該成功：' + emptyStory.error)
+  assert.equal(emptyStory.value.exists, false, '還沒寫過＝空的劇本')
+  assert.equal(existsSync(join(flowShop, 'rooms', roomId, 'story.json')), false, '⚠️ 讀劇本不可以偷偷建檔')
+  const savedStory = await callRpc('story.write', {
+    id: tavernId,
+    character: '老闆娘',
+    room: roomId,
+    story: {
+      title: '雨夜借宿',
+      scenes: [
+        {
+          id: 's1',
+          title: '進店',
+          goal: '說服老闆娘讓你留宿',
+          location: '酒館大廳',
+          time: '深夜',
+          tension: 0.4,
+          beats: ['敲門', '試探'],
+        },
+      ],
+    },
+  })
+  assert.equal(savedStory.ok, true, 'story.write 應該成功：' + savedStory.error)
+  assert.equal(savedStory.value.story.scenes.length, 1)
+  assert.equal(existsSync(join(flowShop, 'rooms', roomId, 'story.json')), true)
+  const activatedScene = await callRpc('story.activate', {
+    id: tavernId,
+    character: '老闆娘',
+    room: roomId,
+    scene: 's1',
+  })
+  assert.equal(activatedScene.ok, true, 'story.activate 應該成功：' + activatedScene.error)
+  assert.equal(activatedScene.value.story.activeSceneId, 's1')
+  assert.equal(activatedScene.value.state.scene.location, '酒館大廳')
+  assert.equal(activatedScene.value.state.scene.plot, '說服老闆娘讓你留宿', '目標要寫成 scene.plot')
+  assert.equal(activatedScene.value.state.characters['老闆娘'].mood, '動搖', '換幕不可以洗掉角色狀態')
+  const missingScene = await callRpc('story.activate', {
+    id: tavernId,
+    character: '老闆娘',
+    room: roomId,
+    scene: 'nope',
+  })
+  assert.equal(missingScene.ok, false, '不存在的場景要明確失敗')
 
   // ⑨ 裝備與數值（game.json，2.28）走真的 HTTP 一圈
   const emptyGame = await callRpc('game.read', { id: tavernId, character: '老闆娘', room: roomId })
@@ -1925,9 +1971,30 @@ function pngCard(entries) {
   assert.equal(noController.ok, false, '沒有 sessionController 要回 ok:false')
   assert.ok(noController.error.includes('模型'), '錯誤要講清楚是哪個能力缺：' + noController.error)
 
+  // ⑪ 新手村示範遊戲（2.32）走真的 HTTP 一圈：NPC 卡＋房＋劇本＋數值＋工作流
+  const demo = await callRpc('tavern.demo', { id: tavernId })
+  assert.equal(demo.ok, true, 'tavern.demo 應該成功：' + demo.error)
+  assert.equal(demo.value.npc, '村長阿福')
+  assert.equal(demo.value.story.scenes, 2, '新手村＋第一關兩幕')
+  assert.equal(demo.value.cardCreated, true)
+  assert.equal(existsSync(join(flowShop, 'characters', '村長阿福.json')), true, '要建立 NPC 卡')
+  assert.equal(existsSync(join(flowShop, 'rooms', demo.value.room, 'story.json')), true, '要有劇本')
+  assert.equal(existsSync(join(flowShop, 'rooms', demo.value.room, 'game.json')), true, '要有物品與數值')
+  const demoStory = await callRpc('story.read', {
+    id: tavernId,
+    character: demo.value.character,
+    room: demo.value.room,
+  })
+  assert.equal(demoStory.value.story.title, '新手村的第一關')
+  assert.deepEqual(
+    demoStory.value.story.scenes.map((one) => one.title),
+    ['新手村', '第一關：迷霧林道'],
+  )
+  assert.equal(demoStory.value.story.activeSceneId, 'scene-village')
+
   await callRpc('tavern.remove', { id: tavernId })
   rmSync(flowShop, { recursive: true, force: true })
-  console.log('11l. 工作樓 OK — 走真的 HTTP：預設圖不落地、綁定／清單、有環照存但回報、刪圖退回預設、多人 cast、執行紀錄、state.*、game.*、plugin.*、model.select 的降級')
+  console.log('11l. 工作流 OK — 走真的 HTTP：預設圖不落地、綁定／清單、有環照存但回報、刪圖退回預設、多人 cast、執行紀錄、state.*、game.*、plugin.*、model.select 的降級')
 }
 
 /* --- 11i. stop 的開關走真的 HTTP 一圈 ------------------------------------- */

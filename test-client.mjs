@@ -4903,7 +4903,7 @@ function spyRpc(seen, extra) {
   const notifyTimes = (text) => (text.match(/notifyWorkspaceChanged\(\)/g) || []).length
   assert.equal(notifyTimes(counts.AssetManager), 3, '插圖：上傳、多張上傳、刪除各要通知一次')
   assert.equal(notifyTimes(counts.MapWorldbooks), 3, '世界書：新增、刪除、匯入各要通知一次')
-  assert.equal(notifyTimes(counts.MapChatFiles), 2, '對話：建立與刪除各要通知一次')
+  assert.equal(notifyTimes(counts.MapChatFiles), 3, '對話：建立、建立示範遊戲與刪除各要通知一次')
   // 人物卡分區走的是 `props.reload`，數字本來就會更新；確認它還在。
   const chars = sliceOf('function MapCharacters(props)', 'function MapSelect(props)')
   assert.ok(notifyTimes(chars) === 0 && chars.includes('props.reload()'), '人物卡分區用既有的 props.reload')
@@ -5344,11 +5344,11 @@ function spyRpc(seen, extra) {
   console.log('9. 送訊息 OK — 逐字串流、requestId、失敗時有可行動的訊息')
 }
 
-/* ------------------------- 工作樓執行器（節點圖） --------------------------- */
+/* ------------------------- 工作流執行器（節點圖） --------------------------- */
 
 {
   /**
-   * 這一塊是「多人房間 ＋ 工作樓」的心臟。它的正確性幾乎全部在**順序**與
+   * 這一塊是「多人房間 ＋ 工作流」的心臟。它的正確性幾乎全部在**順序**與
    * **失敗時的行為**上——而這兩件事在畫面上長得一模一樣（有字，或沒字），
    * 所以一定要直接餵一張圖給它跑。
    *
@@ -5490,7 +5490,7 @@ function spyRpc(seen, extra) {
     )
     assert.equal(nodes[2].total, 3, '事件要帶「一共幾顆」（進度條用）')
 
-    console.log('9b. 工作樓執行器 OK — 預設圖跑起來＝現在的送訊息（兩則一起寫、逐節點留紀錄）')
+    console.log('9b. 工作流執行器 OK — 預設圖跑起來＝現在的送訊息（兩則一起寫、逐節點留紀錄）')
   }
 
   // ── ② 並聯：同一層一起跑，層與層之間要等 ──
@@ -5534,7 +5534,7 @@ function spyRpc(seen, extra) {
     assert.ok(elapsed < 24, `同一層要並聯（實際 ${String(elapsed)}ms，串起來會 ≥24ms）`)
     assert.deepEqual(order, ['i', 'a', 'b', 'o'], '順序：輸入 → 兩個角色（同層）→ 輸出')
 
-    console.log('9c. 工作樓並聯 OK — 同層的兩顆節點同時跑（' + String(elapsed) + 'ms < 24ms）')
+    console.log('9c. 工作流並聯 OK — 同層的兩顆節點同時跑（' + String(elapsed) + 'ms < 24ms）')
   }
 
   // ── ③ 一顆節點失敗：不中斷整輪，下游拿到空的 ──
@@ -5576,7 +5576,7 @@ function spyRpc(seen, extra) {
     assert.equal(castLine.failed, true, '失敗也要留一行紀錄（那一輪通常正是使用者最想看的）')
     assert.equal(logged.length, 3, '⚠️ 失敗不中斷：三顆節點都要留下紀錄')
 
-    console.log('9d. 工作樓失敗 OK — 一顆壞掉不中斷整輪、下游拿到空的、紀錄照留')
+    console.log('9d. 工作流失敗 OK — 一顆壞掉不中斷整輪、下游拿到空的、紀錄照留')
   }
 
   // ── ④ 這一房要跑的圖：快取與降級 ──
@@ -5618,7 +5618,7 @@ function spyRpc(seen, extra) {
     __workflow.clearPlan()
     assert.equal(await __workflow.ensurePlan('t3', 'A', 'r1'), null, '讀不到圖也要能繼續聊天')
 
-    console.log('9e. 工作樓計畫快取 OK — 同房只讀一次、清掉要重讀、壞圖／舊宿主降級成直接那條路')
+    console.log('9e. 工作流計畫快取 OK — 同房只讀一次、清掉要重讀、壞圖／舊宿主降級成直接那條路')
   }
 
   // ── ⑤ 多人房間：兩個角色並聯 → 輸出**一人一則** ──
@@ -5810,6 +5810,208 @@ function spyRpc(seen, extra) {
     assert.ok(logged.some((one) => one.think === 'A1 內心'), '內心要留在 run log')
 
     console.log('9h. 多輪交談 OK — 2 人 × 2 輪、順序、公開轉錄不含內心、輸出最後一輪')
+  }
+
+  // ── ⑧b 智能分派（2.33）：小模型分派、角色收到不同提示、按時間順序 ──
+  {
+    const replies = [
+      '{"assignments":[{"target":"B","directive":"玩家轉頭問 B 有沒有藥水。","order":2},{"target":"A","directive":"玩家先向 A 點頭。","order":1}]}',
+      'A 點頭回禮。',
+      'B 從櫃檯下拿出一瓶藥水。',
+    ]
+    const { service, prompts } = makeService((index) => replies[index] || '', 0)
+    __chat.setContext({ get: () => service })
+    const rpcCalls = []
+    __setRpc((op, args) => {
+      rpcCalls.push({ op, args })
+      if (op === 'session.list') return Promise.resolve([])
+      if (op === 'room.read') return Promise.resolve({})
+      if (op === 'run.append') return Promise.resolve({})
+      if (op === 'room.append') return Promise.resolve(2)
+      if (op === 'state.read') {
+        return Promise.resolve({ exists: true, state: { scene: { location: '大廳' }, characters: { A: { mood: '平靜' }, B: { mood: '緊張' } } }, dropped: [] })
+      }
+      if (op === 'story.read') return Promise.resolve({ exists: false, story: { scenes: [] }, directorBrief: '', dropped: [] })
+      return Promise.resolve({})
+    })
+
+    const result = await __workflow.runTurn(
+      {
+        ok: true,
+        layers: [
+          [{ id: 'i', type: 'input', config: {}, from: [] }],
+          [{ id: 'route', type: 'dispatch', config: { cast: 'A,B', maxSteps: 4 }, from: ['i'] }],
+          [{ id: 'o', type: 'output', config: {}, from: ['route'] }],
+        ],
+      },
+      {
+        tavernId: 't',
+        character: 'A',
+        room: 'r',
+        name: '群聊',
+        root: '/t',
+        input: '我先向 A 點頭，再轉頭問 B 有沒有藥水。',
+        members: ['A', 'B'],
+        runId: 'run-dispatch',
+      },
+    )
+
+    assert.equal(prompts.length, 3, '分派模型一次 ＋ 兩個角色各一次')
+    const textOf = (one) => one.content.map((part) => part.text).join('\n')
+    assert.ok(textOf(prompts[0]).includes('智能分派'), '第一個呼叫是分派器')
+    assert.ok(textOf(prompts[0]).includes('- A') && textOf(prompts[0]).includes('- B'), '分派器要看得到可用角色')
+    assert.ok(textOf(prompts[0]).includes('我先向 A 點頭'), '分派器要看得到玩家原話')
+    // 模型給的 order 是 B=2、A=1；執行器要照時間排成 A 先。
+    assert.ok(textOf(prompts[1]).includes('玩家先向 A 點頭'), '第一步先交給 A')
+    assert.equal(textOf(prompts[1]).includes('有沒有藥水'), false, 'A 不會收到 B 的 directive')
+    assert.ok(textOf(prompts[2]).includes('玩家轉頭問 B 有沒有藥水'), '第二步交給 B')
+    assert.ok(textOf(prompts[2]).includes('A：A 點頭回禮。'), '後面的角色看得到前面角色的公開回應')
+    assert.equal(textOf(prompts[2]).includes('玩家先向 A 點頭'), false, 'B 不會收到 A 的 directive')
+    assert.deepEqual(result.messages.map((one) => one.name), ['A', 'B'], '輸出照時間順序')
+    assert.deepEqual(result.messages.map((one) => one.text), ['A 點頭回禮。', 'B 從櫃檯下拿出一瓶藥水。'])
+    const lines = rpcCalls.filter((one) => one.op === 'run.append').map((one) => one.args.lines[0])
+    assert.ok(lines.some((one) => one.node === 'route:router' && one.type === 'dispatch'), '分派器要留一行紀錄')
+    assert.equal(lines.filter((one) => one.type === 'dispatch').length, 4, '分派器＋兩位角色＋節點摘要')
+    assert.ok(
+      rpcCalls.filter((one) => one.op === 'session.bind').some((one) => one.args.character === '__dispatch-route'),
+      '分派器用合成 session，不佔人物卡',
+    )
+
+    // 小模型回「不是 JSON」：不可整輪失敗——退回第一位角色，並在紀錄講清楚。
+    const fallbackReplies = ['我不知道要分給誰。', 'A 收到的完整玩家輸入。']
+    const fallback = makeService((index) => fallbackReplies[index] || '', 0)
+    __chat.setContext({ get: () => fallback.service })
+    const fallbackCalls = []
+    __setRpc((op, args) => {
+      fallbackCalls.push({ op, args })
+      if (op === 'session.list') return Promise.resolve([])
+      if (op === 'room.read') return Promise.resolve({})
+      if (op === 'run.append') return Promise.resolve({})
+      if (op === 'room.append') return Promise.resolve(2)
+      if (op === 'state.read') return Promise.resolve({ exists: true, state: {}, dropped: [] })
+      if (op === 'story.read') return Promise.resolve({ exists: false, story: { scenes: [] }, dropped: [] })
+      return Promise.resolve({})
+    })
+    const fallbackResult = await __workflow.runTurn(
+      {
+        ok: true,
+        layers: [
+          [{ id: 'i', type: 'input', config: {}, from: [] }],
+          [{ id: 'route', type: 'dispatch', config: { cast: 'A,B' }, from: ['i'] }],
+          [{ id: 'o', type: 'output', config: {}, from: ['route'] }],
+        ],
+      },
+      {
+        tavernId: 't',
+        character: 'A',
+        room: 'r',
+        name: '群聊',
+        root: '/t',
+        input: '我問所有人。',
+        members: ['A', 'B'],
+        runId: 'run-dispatch-fallback',
+      },
+    )
+    assert.equal(fallback.prompts.length, 2, '分派失敗時只退回第一位角色，不會呼叫 B')
+    assert.ok(
+      fallback.prompts[1].content.map((part) => part.text).join('\n').includes('我問所有人。'),
+      '退回時要把完整玩家輸入交給第一位角色',
+    )
+    assert.equal(fallbackResult.failed, 0, '分派器格式壞掉不該讓整輪失敗')
+    assert.equal(fallbackResult.messages.length, 1)
+    assert.equal(fallbackResult.messages[0].name, 'A')
+    const routerLine = fallbackCalls
+      .filter((one) => one.op === 'run.append')
+      .map((one) => one.args.lines[0])
+      .find((one) => one.node === 'route:router')
+    assert.equal(routerLine.failed, true, '解析失敗要在 run log 說出來')
+
+    const parsed = __workflow.parseDispatch('{"assignments":[{"target":"B","directive":"d","order":2},{"target":"A","directive":"e","order":1}]}', ['A', 'B'], 8)
+    assert.equal(parsed.ok, true)
+    assert.deepEqual(parsed.assignments.map((one) => one.target), ['A', 'B'], 'parseDispatch 也要照 order 排')
+    assert.equal(__workflow.parseDispatch('沒關係', ['A', 'B']).ok, false, '不是 JSON 時 ok=false（讓呼叫端退回）')
+
+    // 分派模型：model.select 只套在路由器那一顆 session，不套在角色身上。
+    __workflow.clearModelCache()
+    let createdSessions = 0
+    let nextModelReply = ''
+    const routedPrompts = []
+    const modelSelects = []
+    const modelService = {
+      modelCatalog: () =>
+        Promise.resolve({
+          ok: true,
+          value: {
+            groups: [{ id: 'deepseek', name: 'DeepSeek', models: [{ id: 'small' }] }],
+          },
+        }),
+      create: () => Promise.resolve({ ok: true, value: { sessionId: 'ds-' + String(++createdSessions) } }),
+      follow: () => ({
+        [Symbol.asyncIterator]: () => {
+          let sent = false
+          return {
+            next: () => {
+              if (sent) return Promise.resolve({ done: true, value: undefined })
+              sent = true
+              return Promise.resolve({
+                done: false,
+                value: { type: 'assistant-stream', frame: { type: 'chunk', chunk: { type: 'text-delta', text: nextModelReply } } },
+              })
+            },
+          }
+        },
+      }),
+      prompt: (request) => {
+        routedPrompts.push(request)
+        const text = request.content.map((part) => part.text).join('\n')
+        nextModelReply = text.includes('智能分派')
+          ? '{"assignments":[{"target":"A","directive":"跟 A 打招呼","order":1}]}'
+          : '好。'
+        return Promise.resolve({ ok: true, value: {} })
+      },
+      cancel: () => Promise.resolve({ ok: true, value: {} }),
+    }
+    __chat.setContext({ get: (key) => (key === 'remote.session' ? modelService : undefined) })
+    __setRpc((op, args) => {
+      if (op === 'model.select') {
+        modelSelects.push(args)
+        return Promise.resolve({ selected: { provider: args.provider, model: args.model } })
+      }
+      if (op === 'run.append') return Promise.resolve({})
+      if (op === 'room.append') return Promise.resolve(2)
+      if (op === 'state.read') return Promise.resolve({ exists: true, state: {}, dropped: [] })
+      if (op === 'story.read') return Promise.resolve({ exists: false, story: { scenes: [] }, dropped: [] })
+      return Promise.resolve({})
+    })
+    await __workflow.runTurn(
+      {
+        ok: true,
+        layers: [
+          [{ id: 'i', type: 'input', config: {}, from: [] }],
+          [{ id: 'route', type: 'dispatch', config: { cast: 'A,B', model: 'deepseek/small' }, from: ['i'] }],
+          [{ id: 'o', type: 'output', config: {}, from: ['route'] }],
+        ],
+      },
+      {
+        tavernId: 't',
+        character: 'A',
+        room: 'r',
+        name: '模型房',
+        root: '/t',
+        input: '跟 A 打招呼。',
+        members: ['A', 'B'],
+        runId: 'run-dispatch-model',
+      },
+    )
+    assert.equal(routedPrompts.length, 2, '路由器一次 ＋ A 一次')
+    assert.equal(modelSelects.length, 1, 'model.select 只套在路由器那一顆 session')
+    assert.equal(modelSelects[0].sessionId, 'ds-1', '路由器是第一顆被建立的合成 session')
+    assert.equal(modelSelects[0].provider, 'deepseek')
+    assert.equal(modelSelects[0].model, 'small')
+    // 不要把這一份只有 small 的目錄快取留給後面的「每節點模型」測試。
+    __workflow.clearModelCache()
+
+    console.log('9h2. 智能分派 OK — 小模型分派、各角色收到不同提示詞、按時間順序、後者看得到前者、解析失敗有退路')
   }
 
   // ── ⑨ 裁定：看得到內心、狀態區塊從正文移除、寫回 state.apply ──
@@ -6623,8 +6825,21 @@ function spyRpc(seen, extra) {
       name: '夜晚',
       file: 'm1k3x9-a7f2/chat.jsonl',
     })
+    exportsObject.__setRoomMode('play')
+    exportsObject.__setChatTab('chat')
     reactImpl.resetHooks()
     const renderChat = () => renderComponent(TavernChatPage, {})
+
+    const modeButtons = collect(
+      renderChat(),
+      (el) => el.type === 'button' && String(el.props.className || '').indexOf('dsh-tv-roomMode') === 0,
+    )
+    assert.deepEqual(
+      modeButtons.map((one) => one.props.children),
+      ['🎭 遊玩', '🎬 導演'],
+      '房間要分「遊玩／導演」兩層（2.31）',
+    )
+    assert.match(modeButtons[0].props.className, /dsh-tv-roomModeOn/, '預設停在遊玩')
 
     const tabs = collect(
       renderChat(),
@@ -6632,10 +6847,24 @@ function spyRpc(seen, extra) {
     )
     assert.deepEqual(
       tabs.map((one) => one.props.children),
-      ['💬 對話', '🖼️ 插圖', '⚙️ 房間', '📖 藏書', '🧠 記憶', '🔎 向量', '🔍 搜尋', '🕸️ 工作樓', '📄 檔案'],
-      '對話頁要有九個分頁（跟分區列同一組樣式）——📖 藏書、🧠 記憶、🔎 向量、🔍 搜尋、🕸️ 工作樓 都是這一間房自己的；🪞／🎒 已併入工作樓',
+      ['💬 對話', '🖼️ 插圖'],
+      '遊玩層只留對話與插圖',
     )
     assert.match(tabs[0].props.className, /dsh-tv-zoneOn/, '預設要停在「對話」')
+
+    modeButtons[1].props.onClick()
+    reactImpl.resetHooks()
+    const studioTabs = collect(
+      renderChat(),
+      (el) => el.type === 'button' && String(el.props.className || '').indexOf('dsh-tv-zone') === 0,
+    )
+    assert.deepEqual(
+      studioTabs.map((one) => one.props.children),
+      ['📜 劇本', '🕸️ 工作流', '⚙️ 房間', '📖 藏書', '🧠 記憶', '🔎 向量', '🔍 搜尋', '📄 檔案'],
+      '導演層才放劇本、工作流與管理分頁',
+    )
+    exportsObject.__setRoomMode('play')
+    exportsObject.__setChatTab('chat')
 
     // 一次只畫一個分頁——這是「分頁」的定義，不是實作細節。
     const onChatTree = renderChat()
@@ -6679,10 +6908,10 @@ function spyRpc(seen, extra) {
     exportsObject.__setChatTab('chat')
     exportsObject.__selectChat(null)
     reactImpl.resetHooks()
-    console.log('14c. 對話頁分頁 OK — 九個分頁、一次只畫一個、預設停在對話')
+    console.log('14c. 對話頁分頁 OK — 遊玩／導演兩層、一次只畫一個、預設停在對話')
   }
 
-/* ------------------ 工作樓畫布（房間頁的「🕸️ 工作樓」） ------------------ */
+/* ------------------ 工作流畫布（房間頁的「🕸️ 工作流」） ------------------ */
 
 {
   /**
@@ -6692,12 +6921,12 @@ function spyRpc(seen, extra) {
    *      而那個不確定性會讓斷言驗到「還沒載入」的畫面——**那看起來很像成功**。
    */
   const { RoomWorkflowPane, TavernChatPage: ChatPage } = exportsObject.__components
-  assert.equal(typeof RoomWorkflowPane, 'function', '工作樓那一頁要匯出給測試')
+  assert.equal(typeof RoomWorkflowPane, 'function', '工作流那一頁要匯出給測試')
 
   const graph = {
     version: 1,
     id: '',
-    name: '夜晚：預設工作樓',
+    name: '夜晚：預設工作流',
     nodes: [
       { id: 'input', type: 'input', at: [40, 160], config: {} },
       { id: 'cast', type: 'cast', at: [300, 160], config: { card: '老闆娘' } },
@@ -6809,10 +7038,10 @@ function spyRpc(seen, extra) {
   )
 
   reactImpl.resetHooks()
-  console.log('14m. 工作樓畫布 OK — 三顆節點兩條線、點選與拖曳、存檔會綁房間並清快取')
+  console.log('14m. 工作流畫布 OK — 三顆節點兩條線、點選與拖曳、存檔會綁房間並清快取')
 }
 
-/* --------------------- 工作樓：拉線、加節點、刪節點 --------------------- */
+/* --------------------- 工作流：拉線、加節點、刪節點 --------------------- */
 
 {
   /**
@@ -6987,10 +7216,10 @@ function spyRpc(seen, extra) {
   )
 
   reactImpl.resetHooks()
-  console.log('14o. 工作樓拉線 OK — 串聯接得起來、五種不給接各有訊息、剪線兩個入口、加／刪節點、存檔正確')
+  console.log('14o. 工作流拉線 OK — 串聯接得起來、五種不給接各有訊息、剪線兩個入口、加／刪節點、存檔正確')
 }
 
-/* ---------------- 工作樓：2.27 的新節點（畫布與設定面板） ---------------- */
+/* ---------------- 工作流：2.27 的新節點（畫布與設定面板） ---------------- */
 
 {
   const { RoomWorkflowPane } = exportsObject.__components
@@ -7053,7 +7282,7 @@ function spyRpc(seen, extra) {
   let tree = draw()
 
   // 六顆「＋」都在（角色之外，2.27 多了四種、2.30 多了插件）
-  for (const label of ['＋ 角色', '＋ 多輪', '＋ 裁定', '＋ 裝備', '＋ 插件', '＋ 系統', '＋ 房間圖']) {
+  for (const label of ['＋ 角色', '＋ 多輪', '＋ 分派', '＋ 裁定', '＋ 裝備', '＋ 插件', '＋ 系統', '＋ 房間圖']) {
     assert.ok(button(tree, label) !== undefined, '要有「' + label + '」')
   }
 
@@ -7071,6 +7300,20 @@ function spyRpc(seen, extra) {
   roundsInput.props.onChange({ target: { value: '3' } })
   tree = draw()
   assert.ok(flatten(nodeEl(tree, 'discuss')).includes('3 輪'), '節點卡要顯示新的輪數')
+
+  // ＋ 分派：小模型路由＋角色／步數／分派模型欄位
+  button(tree, '＋ 分派').props.onClick()
+  tree = draw()
+  assert.ok(nodeEl(tree, 'dispatch') !== undefined, '要加一顆智能分派')
+  assert.ok(flatten(tree).includes('分派給哪些角色（逗號分隔）'), '分派面板要能選角色')
+  assert.ok(flatten(tree).includes('最多幾步（1–8）'), '分派面板要有步數上限')
+  assert.ok(flatten(tree).includes('分派模型（可空）'), '分派模型欄位要說明只管路由')
+  const dispatchCast = collect(tree, (el) => el.type === 'input' && el.props.placeholder === '空＝這一間房的成員')[0]
+  assert.ok(dispatchCast !== undefined, '分派節點要有角色清單欄位')
+  dispatchCast.props.onChange({ target: { value: '老闆娘,酒保' } })
+  tree = draw()
+  assert.ok(flatten(nodeEl(tree, 'dispatch')).includes('老闆娘、酒保'), '節點卡要顯示分派的角色')
+  assert.ok(flatten(nodeEl(tree, 'dispatch')).includes('≤4 步'), '節點卡要顯示最多步數（預設 4）')
 
   // ＋ 裁定 / ＋ 系統 / ＋ 房間圖：各自的面板
   button(tree, '＋ 裁定').props.onClick()
@@ -7143,7 +7386,7 @@ function spyRpc(seen, extra) {
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(writes.length, 1, '要真的存檔')
   const saved = writes[0].graph
-  for (const id of ['discuss', 'judge', 'game', 'plugin', 'system', 'image']) {
+  for (const id of ['discuss', 'dispatch', 'judge', 'game', 'plugin', 'system', 'image']) {
     assert.ok(saved.nodes.some((node) => node.id === id), '存檔要包含新節點：' + id)
   }
   assert.equal(saved.nodes.find((node) => node.id === 'cast').config.model, 'deepseek/deepseek-chat', '節點模型要存進 workflow.write')
@@ -7154,10 +7397,10 @@ function spyRpc(seen, extra) {
   assert.equal(saved.nodes.find((node) => node.id === 'output').config.mode, 'card')
 
   reactImpl.resetHooks()
-  console.log('14q. 工作樓新節點 OK — 六種＋、成員／輪數／裁定／裝備／系統／圖片面板、輸出模式、存檔')
+  console.log('14q. 工作流新節點 OK — 六種＋、成員／輪數／裁定／裝備／系統／圖片面板、輸出模式、存檔')
 }
 
-/* ---------------- 工作樓：插件清單讀失敗的降級（2.30） ---------------- */
+/* ---------------- 工作流：插件清單讀失敗的降級（2.30） ---------------- */
 
 {
   /**
@@ -7283,11 +7526,11 @@ function spyRpc(seen, extra) {
   console.log('14r. 圖片標記與一張卡 OK — [[img:]] 畫成房間圖、extra.card 畫成分段卡、原文仍可讀')
 }
 
-/* ---------------- 🕸️ 工作樓＝總控台（2.29：狀態＋裝備收進同一頁） ---------------- */
+/* ---------------- 🕸️ 工作流＝總控台（2.29：狀態＋裝備收進同一頁） ---------------- */
 
 {
   /**
-   * 2.29 把 🪞 狀態／🎒 裝備併進工作樓右側面板：
+   * 2.29 把 🪞 狀態／🎒 裝備併進工作流右側面板：
    *   - load 一次讀 workflow＋state＋game＋room
    *   - 節點卡有角色 chips；右側有成員列、狀態欄、裝備欄
    *   - 儲存狀態走 state.write；穿脫走 game.apply，全部用回傳值重繪
@@ -7383,7 +7626,13 @@ function spyRpc(seen, extra) {
   assert.ok(flatten(castNode).includes('HP 18/20'), 'cast 節點卡要有 HP chip')
   assert.ok(flatten(castNode).includes('ATK 5'), 'cast 節點卡要有 ATK chip（還沒穿劍）')
 
-  // 右側：成員列＋狀態＋裝備
+  // 2.31：子視圖——流程只放畫圖與節點設定，角色資料整頁放成員列＋狀態＋裝備
+  assert.ok(text.includes('🕸️ 流程'), '工作流要有子視圖「流程」：' + text.slice(0, 200))
+  assert.ok(text.includes('🎭 角色資料'), '工作流要有子視圖「角色資料」')
+  assert.ok(text.includes('📋 執行紀錄'), '工作流要有子視圖「執行紀錄」')
+  exportsObject.__setRoomWorkflowView('roles')
+  tree = draw()
+  text = flatten(tree)
   assert.ok(text.includes('🎭 角色一覽'), '右側要有角色一覽')
   assert.ok(text.includes('🪞 狀態（state.json）'), '右側要有狀態欄')
   assert.ok(text.includes('🎒 裝備與數值（game.json）'), '右側要有裝備欄')
@@ -7413,12 +7662,419 @@ function spyRpc(seen, extra) {
   tree = draw()
   assert.ok(flatten(tree).includes('防禦 5'), '穿上皮甲後右側要顯示防禦 3+2=5')
 
+  exportsObject.__setRoomWorkflowView('flow')
   reactImpl.resetHooks()
-  console.log('14u. 工作樓總控台 OK — 一覽＋chips、成員列、狀態寫入、裝備穿脫都在同一頁')
+  console.log('14u. 工作流總控台 OK — 流程／角色資料分頁、一覽＋chips、狀態寫入、裝備穿脫')
+}
+
+/* ----------------- 2.31：📜 劇本分頁（劇本層的 UI） ----------------- */
+
+{
+  const { RoomStoryPane } = exportsObject.__components
+  assert.equal(typeof RoomStoryPane, 'function', '劇本分頁要匯出給測試')
+
+  let story = {
+    version: 1,
+    title: '雨夜借宿',
+    premise: '',
+    activeSceneId: '',
+    updatedAt: '',
+    scenes: [
+      {
+        id: 'scene-1',
+        title: '進店',
+        summary: '推門而入',
+        goal: '說服老闆娘讓你留宿',
+        location: '酒館大廳',
+        time: '深夜',
+        weather: '雨',
+        mood: '緊繃',
+        tension: 0.4,
+        entry: '',
+        beats: ['敲門'],
+        cast: ['老闆娘'],
+        notes: '',
+      },
+    ],
+  }
+  const calls = []
+  const fakeRpc = (op, args) => {
+    calls.push({ op, args })
+    if (op === 'story.read') {
+      return Promise.resolve({ exists: true, story: JSON.parse(JSON.stringify(story)), dropped: [] })
+    }
+    if (op === 'story.write') {
+      story = Object.assign({}, JSON.parse(JSON.stringify(args.story)), {
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      })
+      return Promise.resolve({ story: JSON.parse(JSON.stringify(story)), dropped: [] })
+    }
+    if (op === 'story.activate') {
+      story.activeSceneId = args.scene
+      return Promise.resolve({
+        story: JSON.parse(JSON.stringify(story)),
+        state: { scene: { location: '酒館大廳', plot: '說服老闆娘讓你留宿' } },
+        changed: 4,
+        dropped: [],
+      })
+    }
+    return Promise.resolve({})
+  }
+  const props = {
+    rpc: fakeRpc,
+    selected: { character: '老闆娘', room: 'r-story', name: '夜晚' },
+    tavernId: 't1',
+    characters: [{ id: '老闆娘' }],
+  }
+  const draw = () => renderComponent(RoomStoryPane, props)
+
+  reactImpl.resetHooks()
+  draw()
+  await exportsObject.__loadRoomStory()
+  let tree = draw()
+  let text = flatten(tree)
+  assert.ok(text.includes('章節'), '拉開就要看到章節清單')
+  assert.ok(text.includes('＋ 新章節'), '要有新增章節')
+  assert.ok(text.includes('這一幕的目標（角色會看到）'), '要說明目標是角色看得到的')
+  assert.ok(text.includes('劇情節拍（一行一個，只給導演）'), '節拍要明講只給導演')
+  assert.equal(text.includes('rooms/r-story/story.json'), true, '要指出存在哪個房間的檔案')
+
+  // 改劇本標題
+  const titleInput = collect(tree, (el) => el.type === 'input' && el.props.value === '雨夜借宿')[0]
+  assert.ok(titleInput !== undefined, '要把劇本標題放進輸入框')
+  titleInput.props.onChange({ target: { value: '雨夜新標題' } })
+  assert.ok(flatten(draw()).includes('有未儲存的修改'), '改了要說有未儲存')
+
+  // 新增一章，填它的目標
+  const addBtn = collect(draw(), (el) => el.type === 'button' && flatten(el).includes('＋ 新章節'))[0]
+  assert.ok(addBtn !== undefined, '要有＋新章節')
+  addBtn.props.onClick()
+  tree = draw()
+  const goalInput = collect(tree, (el) => el.type === 'input' && el.props.placeholder === '例：說服老闆娘讓你留宿')[0]
+  assert.ok(goalInput !== undefined, '新章節要有目標欄位')
+  goalInput.props.onChange({ target: { value: '新的目標' } })
+
+  // 儲存：故事標題與兩幕都要送出去
+  const saveBtn = collect(draw(), (el) => el.type === 'button' && flatten(el).includes('儲存劇本'))[0]
+  assert.ok(saveBtn !== undefined, '要有儲存劇本')
+  saveBtn.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const write = calls.filter((one) => one.op === 'story.write').pop()
+  assert.ok(write !== undefined, '要送 story.write')
+  assert.equal(write.args.character, '老闆娘')
+  assert.equal(write.args.room, 'r-story')
+  assert.equal(write.args.story.title, '雨夜新標題')
+  assert.equal(write.args.story.scenes.length, 2, '新增的章節要被存下來')
+  assert.equal(write.args.story.scenes[1].goal, '新的目標')
+
+  // 切回第一幕並「設為目前場景」：先寫劇本，再送 story.activate
+  tree = draw()
+  const firstItem = collect(tree, (el) => el.type === 'button' && el.props['aria-label'] === '編輯章節 進店')[0]
+  assert.ok(firstItem !== undefined, '章節清單要能點')
+  firstItem.props.onClick()
+  tree = draw()
+  const activateBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('設為目前場景'))[0]
+  assert.ok(activateBtn !== undefined, '要有「設為目前場景」')
+  activateBtn.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const activate = calls.filter((one) => one.op === 'story.activate').pop()
+  assert.ok(activate !== undefined, '要送 story.activate')
+  assert.equal(activate.args.room, 'r-story')
+  assert.equal(activate.args.scene, 'scene-1')
+  assert.ok(flatten(draw()).includes('已把目前場景寫進 state.json'), '要說清楚這一步寫進了 state')
+
+  reactImpl.resetHooks()
+  console.log('14v. 劇本分頁 OK — 章節清單、新增、編輯、儲存 story.write、設為目前場景 story.activate')
+}
+
+/* --------------- 2.31：裁定／系統節點吃得到導演版劇本摘要 --------------- */
+
+{
+  const { judgePrompt, rolePrompt } = exportsObject.__workflow
+  const brief = '# 這一幕\n章節：進店\n場景梗概：推門而入\n這一幕的目標：說服老闆娘讓你留宿\n劇情節拍：\n1. 敲門'
+  const judge = judgePrompt({
+    input: '我推門進去',
+    upstream: '（門上的銅鈴響了）',
+    thoughts: [],
+    state: { scene: {}, characters: {} },
+    images: [],
+    cards: ['老闆娘'],
+    prompt: '',
+    storyBrief: brief,
+  })
+  assert.ok(judge.includes('章節：進店'), '裁定提示詞要包含導演版劇本')
+  assert.ok(judge.includes('1. 敲門'), '裁定要看得到節拍')
+  const system = rolePrompt({
+    upstream: '（門上的銅鈴響了）',
+    state: { scene: {}, characters: {} },
+    images: [],
+    name: '旁白',
+    prompt: '寫一段旁白',
+    storyBrief: brief,
+  })
+  assert.ok(system.includes('場景梗概：推門而入'), '系統角色提示詞要包含導演版劇本')
+  // 舊宿主沒有 story.read、或沒有作用中的場景 → 空字串，不影響提示詞。
+  const noStory = judgePrompt({
+    input: '我推門進去',
+    upstream: '',
+    thoughts: [],
+    state: {},
+    images: [],
+    cards: [],
+    prompt: '',
+    storyBrief: '',
+  })
+  assert.equal(noStory.includes('這一幕'), false, '沒有劇本時不注入空區塊')
+  console.log('14v2. 劇本注入 OK — 裁定與系統節點吃導演版摘要，沒有劇本時零回歸')
+}
+
+/* ----------------- 2.31：工作流子視圖＋執行紀錄 UI ----------------- */
+
+{
+  const { RoomWorkflowPane } = exportsObject.__components
+  const graph = {
+    version: 1,
+    id: 'g-runs',
+    name: '紀錄測試',
+    nodes: [
+      { id: 'input', type: 'input', at: [40, 160], config: {} },
+      { id: 'cast', type: 'cast', at: [300, 160], config: { card: '老闆娘' } },
+      { id: 'output', type: 'output', at: [560, 160], config: {} },
+    ],
+    edges: [
+      { from: 'input', to: 'cast' },
+      { from: 'cast', to: 'output' },
+    ],
+  }
+  const calls = []
+  const fakeRpc = (op, args) => {
+    calls.push({ op, args })
+    if (op === 'workflow.read') {
+      return Promise.resolve({ source: 'file', id: 'g-runs', dangling: false, errors: [], warnings: [], workflow: graph, plan: { ok: true, layers: [] } })
+    }
+    if (op === 'state.read') {
+      return Promise.resolve({ exists: true, state: { scene: { location: '大廳' }, characters: { 老闆娘: { mood: '警戒' } } }, dropped: [] })
+    }
+    if (op === 'game.read') return Promise.resolve({ exists: true, game: { characters: {} }, sheets: [], dropped: [] })
+    if (op === 'room.read') return Promise.resolve({ cast: ['老闆娘'] })
+    if (op === 'assets.list') return Promise.resolve({ items: [], notes: {} })
+    if (op === 'run.list') {
+      return Promise.resolve([{ run: 'run-1', nodes: 2, failed: 1, ms: 1200, at: '2026-12-01T00:00:00.000Z', bytes: 100 }])
+    }
+    if (op === 'run.read') {
+      return Promise.resolve({
+        run: 'run-1',
+        lines: [
+          { node: 'cast', type: 'cast', at: '2026-12-01T00:00:00.000Z', ms: 200, failed: false, detail: '', in: '你好', out: '她抬頭了', card: '老闆娘' },
+          { node: 'output', type: 'output', at: '2026-12-01T00:00:01.000Z', ms: 3, failed: true, detail: '寫不進去', in: '她抬頭了', out: '', card: undefined },
+        ],
+        summary: { nodes: 2, failed: 1, ms: 203 },
+        broken: 0,
+      })
+    }
+    return Promise.resolve({})
+  }
+  const props = {
+    rpc: fakeRpc,
+    selected: { character: '老闆娘', room: 'r-runs', name: '夜晚', cast: ['老闆娘'] },
+    tavernId: 't1',
+    characters: [{ id: '老闆娘' }],
+  }
+  const draw = () => renderComponent(RoomWorkflowPane, props)
+
+  exportsObject.__setRoomWorkflowView('flow')
+  reactImpl.resetHooks()
+  draw()
+  await exportsObject.__loadRoomWorkflow()
+  let tree = draw()
+
+  // 子視圖列：流程／角色資料／執行紀錄
+  assert.ok(flatten(tree).includes('🕸️ 流程'), '要有流程子視圖')
+  assert.ok(flatten(tree).includes('🎭 角色資料'), '要有角色資料子視圖')
+  const runsTab = collect(tree, (el) => el.type === 'button' && flatten(el).includes('📋 執行紀錄'))[0]
+  assert.ok(runsTab !== undefined, '要有執行紀錄子視圖')
+  runsTab.props.onClick()
+  tree = draw()
+  let text = flatten(tree)
+  assert.ok(text.includes('2 節點'), '執行紀錄清單要顯示這一輪有幾個節點：' + text.slice(0, 200))
+  assert.ok(text.includes('1 失敗'), '要顯示失敗數')
+  assert.equal(text.includes('右側是這一間房的總控台'), false, '已換成子視圖的說明，不該再留舊的總控台文案')
+
+  // 點一輪：讀 run.read，逐節點顯示輸入／輸出／失敗
+  const runBtn = collect(draw(), (el) => el.type === 'button' && el.props['aria-label'] === '看執行紀錄 run-1')[0]
+  assert.ok(runBtn !== undefined, '每一輪要可以點開')
+  runBtn.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  tree = draw()
+  text = flatten(tree)
+  assert.ok(calls.some((one) => one.op === 'run.read' && one.args.run === 'run-1'), '點開要讀 run.read')
+  assert.ok(text.includes('她抬頭了'), '要看得到節點輸出')
+  assert.ok(text.includes('上游'), '要看得到節點的輸入')
+  assert.ok(text.includes('✗ 失敗'), '要看得到失敗的節點')
+  assert.ok(text.includes('寫不進去'), '失敗原因要看得到')
+  assert.ok(text.includes('rooms/r-runs/runs/'), '要說原始檔在哪')
+
+  // 切到角色資料：角色一覽＋狀態＋裝備，而且執行紀錄會被收起來
+  const rolesTab = collect(tree, (el) => el.type === 'button' && flatten(el).includes('🎭 角色資料'))[0]
+  rolesTab.props.onClick()
+  tree = draw()
+  text = flatten(tree)
+  assert.ok(text.includes('🎭 角色一覽'), '角色資料視圖要有角色一覽')
+  assert.ok(text.includes('🪞 狀態（state.json）'), '角色資料視圖要有狀態')
+  assert.ok(text.includes('🎒 裝備與數值（game.json）'), '角色資料視圖要有裝備')
+  assert.equal(text.includes('她抬頭了'), false, '換視圖之後執行紀錄不該還顯示在畫面上')
+
+  exportsObject.__setRoomWorkflowView('flow')
+  reactImpl.resetHooks()
+  console.log('14w. 工作流子視圖 OK — 流程／角色資料／執行紀錄分開，run.list＋run.read 真的看得到')
+}
+
+/* ------------- 2.31：角色資料（base／物品目錄／發放）真的能編輯 ------------- */
+
+{
+  const { RoomWorkflowPane } = exportsObject.__components
+  const { applyGameActions, characterSheet, normalizeGame } = await import('./lib/game.js')
+  let game = {
+    version: 1,
+    items: {
+      鐵劍: { slot: 'weapon', mods: { atk: 2 }, tags: [], desc: '一把普通的鐵劍。' },
+    },
+    characters: {
+      老闆娘: {
+        base: { maxHp: 20, hp: 18, atk: 5, def: 3, agi: 4, luck: 0, gold: 30 },
+        equipment: {},
+        inventory: {},
+        effects: [],
+      },
+    },
+    log: [],
+  }
+  const sheetsOf = () => Object.keys(game.characters).map((card) => characterSheet(game, card))
+  const graph = {
+    version: 1,
+    id: 'g-roles',
+    name: '角色資料測試',
+    nodes: [
+      { id: 'input', type: 'input', at: [40, 160], config: {} },
+      { id: 'cast', type: 'cast', at: [300, 160], config: { card: '老闆娘' } },
+      { id: 'output', type: 'output', at: [560, 160], config: {} },
+    ],
+    edges: [
+      { from: 'input', to: 'cast' },
+      { from: 'cast', to: 'output' },
+    ],
+  }
+  const calls = []
+  const fakeRpc = (op, args) => {
+    calls.push({ op, args })
+    if (op === 'workflow.read') {
+      return Promise.resolve({ source: 'file', id: 'g-roles', dangling: false, errors: [], warnings: [], workflow: graph, plan: { ok: true, layers: [] } })
+    }
+    if (op === 'state.read') {
+      return Promise.resolve({ exists: true, state: { scene: {}, characters: { 老闆娘: { mood: '警戒' } } }, dropped: [] })
+    }
+    if (op === 'game.read') {
+      return Promise.resolve({ exists: true, game: JSON.parse(JSON.stringify(game)), sheets: sheetsOf(), dropped: [] })
+    }
+    if (op === 'game.write') {
+      const normalized = normalizeGame(args.game)
+      game = normalized.game
+      return Promise.resolve({ game: JSON.parse(JSON.stringify(game)), sheets: sheetsOf(), dropped: normalized.dropped })
+    }
+    if (op === 'game.apply') {
+      const applied = applyGameActions(game, args.actions, { defaultCard: args.character })
+      game = applied.game
+      return Promise.resolve({ ...applied, game: JSON.parse(JSON.stringify(game)), sheets: sheetsOf() })
+    }
+    if (op === 'room.read') return Promise.resolve({ cast: ['老闆娘'] })
+    if (op === 'assets.list') return Promise.resolve({ items: [], notes: {} })
+    if (op === 'run.list') return Promise.resolve([])
+    return Promise.resolve({})
+  }
+  const props = {
+    rpc: fakeRpc,
+    selected: { character: '老闆娘', room: 'r-roles', name: '夜晚', cast: ['老闆娘'] },
+    tavernId: 't1',
+    characters: [{ id: '老闆娘' }],
+  }
+  const draw = () => renderComponent(RoomWorkflowPane, props)
+
+  exportsObject.__setRoomWorkflowView('roles')
+  reactImpl.resetHooks()
+  draw()
+  await exportsObject.__loadRoomWorkflow()
+  let tree = draw()
+  let text = flatten(tree)
+  assert.ok(text.includes('🧱 基礎數值'), '角色資料要有基礎數值區')
+  assert.ok(text.includes('🎒 物品目錄'), '角色資料要有物品目錄')
+  assert.ok(text.includes('鐵劍'), '目錄要把現有物品列出來')
+
+  // 改基礎攻擊 5 → 9：走 game.write，派生值立刻更新
+  const atkInput = collect(tree, (el) => el.type === 'input' && el.props['aria-label'] === '老闆娘 的基礎攻擊')[0]
+  assert.ok(atkInput !== undefined, '基礎值要有攻擊欄位')
+  atkInput.props.onChange({ target: { value: '9' } })
+  const saveBase = collect(draw(), (el) => el.type === 'button' && flatten(el).includes('儲存基礎值'))[0]
+  assert.ok(saveBase !== undefined, '要有儲存基礎值')
+  saveBase.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const baseWrite = calls.filter((one) => one.op === 'game.write').pop()
+  assert.ok(baseWrite !== undefined, '基礎值要送 game.write')
+  assert.equal(baseWrite.args.game.characters['老闆娘'].base.atk, 9)
+  assert.equal(baseWrite.args.game.items['鐵劍'].mods.atk, 2, '寫基礎值不可以弄丟物品目錄')
+  assert.equal(baseWrite.args.game.characters['老闆娘'].base.hp, 18, '沒改的數值要原樣留著')
+  assert.ok(flatten(draw()).includes('攻擊 9'), '存完派生值要重算為 9')
+
+  // 新增物品：裝備加成 atk +3
+  const newItem = collect(draw(), (el) => el.type === 'button' && flatten(el).includes('＋ 新增物品'))[0]
+  assert.ok(newItem !== undefined, '要有＋新增物品')
+  newItem.props.onClick()
+  tree = draw()
+  const itemName = collect(tree, (el) => el.type === 'input' && el.props['aria-label'] === '物品名稱')[0]
+  assert.ok(itemName !== undefined, '新增物品要問名稱')
+  itemName.props.onChange({ target: { value: '新劍' } })
+  tree = draw()
+  const slotSelect = collect(tree, (el) => el.type === 'select' && el.props['aria-label'] === '裝備槽位')[0]
+  slotSelect.props.onChange({ target: { value: 'weapon' } })
+  tree = draw()
+  const itemAtk = collect(tree, (el) => el.type === 'input' && el.props['aria-label'] === '裝備加成 攻擊')[0]
+  assert.ok(itemAtk !== undefined, '物品要有裝備加成欄位')
+  itemAtk.props.onChange({ target: { value: '3' } })
+  const saveItem = collect(draw(), (el) => el.type === 'button' && flatten(el).includes('儲存物品'))[0]
+  assert.ok(saveItem !== undefined, '要有儲存物品')
+  saveItem.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const itemWrite = calls.filter((one) => one.op === 'game.write').pop()
+  assert.equal(itemWrite.args.game.items['新劍'].slot, 'weapon')
+  assert.equal(itemWrite.args.game.items['新劍'].mods.atk, 3)
+  assert.equal(itemWrite.args.game.characters['老闆娘'].base.atk, 9, '寫目錄不可以蓋掉剛存的基礎值')
+
+  // 發放新物品 ×2：走 game.apply 的 add，背包真的多兩把
+  tree = draw()
+  const grantSelect = collect(tree, (el) => el.type === 'select' && el.props['aria-label'] === '要發放的物品')[0]
+  assert.ok(grantSelect !== undefined, '目錄有東西之後要能發放')
+  grantSelect.props.onChange({ target: { value: '新劍' } })
+  tree = draw()
+  const grantCount = collect(tree, (el) => el.type === 'input' && el.props['aria-label'] === '發放數量')[0]
+  grantCount.props.onChange({ target: { value: '2' } })
+  const grantBtn = collect(draw(), (el) => el.type === 'button' && flatten(el).includes('放進背包'))[0]
+  assert.ok(grantBtn !== undefined, '要有放進背包')
+  grantBtn.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const addCall = calls.filter((one) => one.op === 'game.apply').pop()
+  assert.ok(addCall !== undefined, '發放要送 game.apply')
+  assert.equal(addCall.args.actions[0].action, 'add')
+  assert.equal(addCall.args.actions[0].item, '新劍')
+  assert.equal(addCall.args.actions[0].count, 2)
+  assert.equal(game.characters['老闆娘'].inventory['新劍'], 2, '背包要真的多兩把')
+
+  exportsObject.__setRoomWorkflowView('flow')
+  reactImpl.resetHooks()
+  console.log('14y. 角色資料庫 OK — 基礎值與物品目錄可用 UI 編輯，發放走 game.apply')
 }
 
 
-/* ------------- 送出訊息走的是工作樓那一條路（端到端，2026-09-27 的 bug） ------------- */
+/* ------------- 送出訊息走的是工作流那一條路（端到端，2026-09-27 的 bug） ------------- */
 
 {
   /**
@@ -7529,15 +8185,123 @@ function spyRpc(seen, extra) {
   assert.equal(logged.length, 3, '三顆節點各留一行執行紀錄')
   const after = renderComponent(ChatPage, {})
   assert.equal(
-    flatten(after).includes('工作樓跑完了'),
+    flatten(after).includes('工作流跑完了'),
     false,
-    '⚠️ 不可以出現「工作樓跑完了但沒有文字」那個錯誤（那正是被吞掉的症狀）',
+    '⚠️ 不可以出現「工作流跑完了但沒有文字」那個錯誤（那正是被吞掉的症狀）',
   )
 
   __chat.setContext(null)
   __selectChat(null)
   reactImpl.resetHooks()
-  console.log('14p. 送出訊息 OK — 端到端走工作樓：真的送 prompt、兩則一起寫、三行紀錄、沒有錯誤')
+  console.log('14p. 送出訊息 OK — 端到端走工作流：真的送 prompt、兩則一起寫、三行紀錄、沒有錯誤')
+}
+
+/* ---------------- 2.31：多人房中的角色單獨交談（不跑工作流） ---------------- */
+
+{
+  const { __setRpc, __selectChat, __setChatTab, __chat } = exportsObject
+  const { TavernChatPage: ChatPage } = exportsObject.__components
+  const seen = []
+  const prompts = []
+  let storedMessages = []
+  __setRpc((op, args) => {
+    seen.push({ op, args })
+    if (op === 'session.list') return Promise.resolve([])
+    if (op === 'room.append') {
+      storedMessages = args.messages.map((one) => ({
+        name: one.name,
+        isUser: one.isUser === true,
+        text: one.text,
+        channel: typeof one.channel === 'string' ? one.channel : '',
+      }))
+      return Promise.resolve(2)
+    }
+    if (op === 'room.messages') return Promise.resolve(storedMessages)
+    return Promise.resolve({})
+  })
+  __chat.setContext({
+    get: () => ({
+      create: () => Promise.resolve({ ok: true, value: { sessionId: 'side-1' } }),
+      follow: () => ({
+        [Symbol.asyncIterator]: () => {
+          let sent = false
+          return {
+            next: () => {
+              if (sent) return Promise.resolve({ done: true, value: undefined })
+              sent = true
+              return Promise.resolve({
+                done: false,
+                value: { type: 'assistant-stream', frame: { type: 'chunk', chunk: { type: 'text-delta', text: '（小聲）別讓別人聽見。' } } },
+              })
+            },
+          }
+        },
+      }),
+      prompt: (request) => {
+        prompts.push(request)
+        return Promise.resolve({ ok: true, value: {} })
+      },
+      cancel: () => Promise.resolve({ ok: true, value: {} }),
+    }),
+  })
+  exportsObject.__testSeed.loaded = true
+  exportsObject.__testSeed.activeId = 'tavern-1'
+  exportsObject.__testSeed.summary = { root: '/tavern', name: 't', counts: {}, files: [], layout: [] }
+  exportsObject.__testSeed.characters = [{ id: '老闆娘' }, { id: '酒保' }]
+  exportsObject.__selectChat({
+    character: '老闆娘',
+    room: 'r-side',
+    name: '夜晚',
+    file: 'r-side/chat.jsonl',
+    cast: ['老闆娘', '酒保'],
+  })
+  exportsObject.__setRoomMode('play')
+  __setChatTab('chat')
+  reactImpl.resetHooks()
+  exportsObject.__workflow.clearPlan()
+
+  let tree = renderComponent(ChatPage, {})
+  const solo = collect(tree, (el) => el.type === 'button' && el.props['aria-label'] === '單獨跟 酒保 說話')[0]
+  assert.ok(solo !== undefined, '多人房要有單獨找某個角色的選項')
+  solo.props.onClick()
+  tree = renderComponent(ChatPage, {})
+  const box = collect(tree, (el) => el.type === 'textarea' && el.props['aria-label'] === '訊息')[0]
+  assert.ok(
+    String(box.props.placeholder).includes('酒保'),
+    '選了單獨對象，輸入框要說現在在跟誰說：' + String(box.props.placeholder),
+  )
+  box.props.onChange({ target: { value: '小聲問他：你最近還好嗎？' } })
+  tree = renderComponent(ChatPage, {})
+  const send = collect(tree, (el) => el.type === 'button' && el.props['aria-label'] === '送出')[0]
+  send.props.onClick()
+  for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(
+    seen.some((one) => one.op === 'workflow.read'),
+    false,
+    '單獨交談不該跑工作流（不讀圖、不跑裁定）',
+  )
+  assert.equal(prompts.length, 1, '要直接送進對方自己的 session')
+  const sentText = prompts[0].content.map((part) => part.text).join('')
+  assert.ok(sentText.includes('小聲問他：你最近還好嗎？'), '送出的内容要是那句話：' + sentText)
+  const appends = seen.filter((one) => one.op === 'room.append')
+  assert.equal(appends.length, 1, '單獨交談仍然要寫進對話紀錄')
+  assert.equal(appends[0].args.messages[0].name, '你')
+  assert.equal(appends[0].args.messages[0].channel, '酒保', '要記住這是跟誰的單獨交談')
+  assert.equal(appends[0].args.messages[1].name, '酒保', '回覆要掛在正確的角色名下')
+  assert.equal(appends[0].args.messages[1].channel, '酒保')
+  await exportsObject.__loadChat()
+  assert.equal(
+    flatten(renderComponent(ChatPage, {})).includes('酒保 · 單獨'),
+    true,
+    '畫面上要看得出這是單獨對話',
+  )
+
+  __chat.setContext(null)
+  __selectChat(null)
+  __setRpc(null)
+  reactImpl.resetHooks()
+  console.log('14z. 角色單獨交談 OK — 跳過工作流、直接進對方 session、紀錄帶 channel')
 }
 
   /* ---------- 匯出：瀏覽器半自己接 `ccv3` 區塊 ---------- */
@@ -8183,6 +8947,64 @@ function spyRpc(seen, extra) {
   console.log('11. 刪除對話 OK — 二段確認、room.delete 的三個參數、沒有對話框')
 }
 
+/* ------------- 2.32：💬 包廂的「建立示範遊戲」按鈕 ------------- */
+
+{
+  const { TavernSettingsPage } = exportsObject.__components
+  const { __setRpc, __currentChat } = exportsObject
+  const sent = []
+  __setRpc((op, args) => {
+    sent.push({ op, args })
+    if (op === 'room.list') return Promise.resolve([])
+    if (op === 'tavern.demo') {
+      return Promise.resolve({
+        demo: true,
+        character: '村長阿福',
+        host: '村長阿福',
+        room: 'r-demo',
+        name: '新手村試玩',
+        file: 'r-demo/chat.jsonl',
+        npc: '村長阿福',
+        story: { title: '新手村的第一關', scenes: 2, activeSceneId: 'scene-village' },
+      })
+    }
+    return Promise.resolve({})
+  })
+  Object.assign(exportsObject.__testSeed, {
+    loaded: true,
+    taverns: [{ id: 'tv-demo', name: '測試酒館', active: true, exists: true, scaffolded: true, icon: '🍺' }],
+    activeId: 'tv-demo',
+    characters: [],
+    summary: { name: 'tavern', counts: {}, files: [], layout: [] },
+    settings: { name: '測試酒館', note: '' },
+  })
+  reactImpl.resetHooks()
+  exportsObject.__setZone('rooms')
+  let tree = renderComponent(TavernSettingsPage, {})
+  const demoBtn = collect(tree, (el) => el.type === 'button' && flatten(el).includes('建立示範遊戲'))[0]
+  assert.ok(demoBtn !== undefined, '包廂要有「建立示範遊戲」按鈕')
+  demoBtn.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const call = sent.find((one) => one.op === 'tavern.demo')
+  assert.ok(call !== undefined, '要送 tavern.demo')
+  assert.equal(call.args.id, 'tv-demo', '要帶酒館 id')
+  assert.equal(__currentChat().room, 'r-demo', '建立完要直接進那一間房')
+  assert.equal(__currentChat().name, '新手村試玩')
+  assert.ok(
+    flatten(renderComponent(TavernSettingsPage, {})).includes('已建立「新手村試玩」'),
+    '要說清楚建立了什麼',
+  )
+
+  __setRpc(null)
+  reactImpl.resetHooks()
+  exportsObject.__setZone('hall')
+  for (const key of ['taverns', 'activeId', 'characters', 'summary', 'settings']) {
+    delete exportsObject.__testSeed[key]
+  }
+  console.log('11b. 新手村示範按鈕 OK — 包廂一按就建好並直接進房')
+}
+
 /* --------- 房間裡也能改名（使用者：「改名應該房間內都可以改，不一定要在出面」）--------- */
 
 {
@@ -8275,7 +9097,7 @@ function spyRpc(seen, extra) {
 
 {
   /**
-   * 成員就是工作樓預設圖裡的角色節點（一人一顆、並聯）。這一條驗三件事：
+   * 成員就是工作流預設圖裡的角色節點（一人一顆、並聯）。這一條驗三件事：
    *   1. 清單畫得出來，而且**房主看得出來**（他是這一間房掛著的資料夾）；
    *   2. 加入／移除都送 `room.write { cast }`，並且**改完要清掉執行計畫的快取**
    *      （不清的話「我加了人，但它還是只有房主在講話」）；
@@ -9310,6 +10132,75 @@ function spyRpc(seen, extra) {
   assert.match(source, /這個模型沒有提供推理等級。/, '空的等級清單要有說明（DSH 的 empty.efforts）')
 
   console.log('14k. 模型 chip OK — DSH 的兩層選單／chip 三段字／provider＋model 比對／null 讀取不會再弄倒整頁')
+}
+
+/* ---------------- 2.31：遊玩頁的舞台（章節／目標／角色 HUD） ---------------- */
+
+{
+  const { __setRpc, __selectChat, __setChatTab, __setRoomMode } = exportsObject
+  const { TavernChatPage: ChatPage } = exportsObject.__components
+  Object.assign(exportsObject.__testSeed, {
+    loaded: true,
+    activeId: 'tavern-1',
+    taverns: [{ id: 'tavern-1', name: '測試酒館', active: true, exists: true, scaffolded: true }],
+  })
+  const story = {
+    version: 1,
+    title: '雨夜借宿',
+    activeSceneId: 's1',
+    scenes: [{ id: 's1', title: '進店', goal: '說服老闆娘讓你留宿', beats: ['敲門'] }],
+  }
+  const stateData = {
+    scene: { location: '酒館大廳', time: '深夜', weather: '雨', mood: '緊繃', tension: 0.4 },
+    characters: { 老闆娘: { mood: '警戒' } },
+  }
+  const sheet = {
+    card: '老闆娘',
+    stats: { hp: 18, atk: 7 },
+    maxHp: 20,
+    equipment: { weapon: '鐵劍' },
+    inventory: {},
+    effects: [],
+  }
+  __setRpc((op) => {
+    if (op === 'story.read') return Promise.resolve({ exists: true, story, dropped: [] })
+    if (op === 'state.read') return Promise.resolve({ exists: true, state: stateData, dropped: [] })
+    if (op === 'game.read') return Promise.resolve({ exists: true, game: { characters: {} }, sheets: [sheet], dropped: [] })
+    return Promise.resolve({})
+  })
+  __setRoomMode('play')
+  __setChatTab('chat')
+  __selectChat({ character: '老闆娘', room: 'r-stage', name: '夜晚', cast: ['老闆娘'] })
+  reactImpl.resetHooks()
+  let tree = renderComponent(ChatPage, {})
+  await exportsObject.__loadChatStage()
+  tree = renderComponent(ChatPage, {})
+  const stage = collect(tree, (el) => String(el.props.className || '') === 'dsh-tv-stage')[0]
+  assert.ok(stage !== undefined, '有劇本／狀態時，遊玩頁要有舞台')
+  const stageText = flatten(stage)
+  assert.ok(stageText.includes('雨夜借宿'), '舞台要顯示故事名')
+  assert.ok(stageText.includes('進店'), '舞台要顯示目前章節')
+  assert.ok(stageText.includes('目標：說服老闆娘讓你留宿'), '舞台要顯示這一幕的目標')
+  assert.ok(stageText.includes('地點 酒館大廳'), '舞台要有現場欄位')
+  assert.ok(stageText.includes('心：警戒'), '舞台要看得到角色心情')
+  assert.ok(stageText.includes('HP 18/20'), '舞台要看得到角色 HP')
+  assert.ok(stageText.includes('裝：鐵劍'), '舞台要看得到角色裝備')
+  assert.equal(stageText.includes('敲門'), false, '遊玩頁不該把導演的劇情節拍先暴雷')
+
+  // 點角色 chip＝去導演→工作流→角色資料，並且指定要編輯那一位
+  const chip = collect(tree, (el) => el.type === 'button' && el.props['aria-label'] === '查看角色 老闆娘')[0]
+  assert.ok(chip !== undefined, '角色 chip 要可以點')
+  chip.props.onClick()
+  assert.equal(exportsObject.__currentRoomMode(), 'studio', '點角色要切到導演層')
+  assert.equal(exportsObject.__currentChatTab(), 'workflow', '點角色要開工作流')
+  assert.equal(exportsObject.__currentRoomWorkflowView(), 'roles', '而且要直接進角色資料視圖')
+
+  __setRoomMode('play')
+  __setChatTab('chat')
+  __selectChat(null)
+  __setRpc(null)
+  reactImpl.resetHooks()
+  console.log('14x. 遊玩舞台 OK — 章節／目標／HP／裝備看得到，點角色直達角色資料，不暴雷節拍')
 }
 
 /* ------------------------------ 逐個元件試渲染 ------------------------------ */
